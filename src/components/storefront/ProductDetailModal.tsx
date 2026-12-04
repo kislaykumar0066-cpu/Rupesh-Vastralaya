@@ -1,0 +1,329 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  X, 
+  Star, 
+  Heart, 
+  ShoppingCart, 
+  Truck, 
+  MapPin, 
+  Check, 
+  Sparkles
+} from 'lucide-react';
+import { useShop } from '../../context/ShopContext';
+
+export const ProductDetailModal: React.FC = () => {
+  const { 
+    selectedProduct, 
+    setSelectedProduct, 
+    addToCart, 
+    setIsCartOpen, 
+    setIsCheckoutOpen,
+    wishlist, 
+    toggleWishlist 
+  } = useShop();
+
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [selectedSize, setSelectedSize] = useState<string>('Standard');
+  const [selectedColor, setSelectedColor] = useState<string>('Standard');
+  const [pincode, setPincode] = useState('844102');
+  const [pincodeChecked, setPincodeChecked] = useState(true);
+
+  useEffect(() => {
+    if (selectedProduct) {
+      setActiveImageIndex(0);
+      setSelectedSize(selectedProduct.sizes[0] || 'Standard');
+      setSelectedColor(selectedProduct.colors[0]?.name || 'Standard');
+    }
+  }, [selectedProduct]);
+
+  if (!selectedProduct) return null;
+
+  const isWishlisted = wishlist.includes(selectedProduct.id);
+
+  const handleAddToCart = () => {
+    addToCart(selectedProduct, selectedSize, selectedColor, 1);
+  };
+
+  const handleBuyNow = () => {
+    addToCart(selectedProduct, selectedSize, selectedColor, 1);
+    setSelectedProduct(null);
+    setIsCartOpen(false);
+    setIsCheckoutOpen(true);
+  };
+
+  return (
+    <div 
+      onClick={() => setSelectedProduct(null)}
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
+    >
+      <div 
+        className="relative bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Close Button */}
+        <button
+          onClick={() => setSelectedProduct(null)}
+          className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
+          aria-label="Close"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 p-4 sm:p-8">
+          
+          {/* Left Column: Image Gallery */}
+          <div className="md:col-span-6 space-y-4">
+            {/* Main Featured Image */}
+            <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 shadow-inner group">
+              <img
+                src={selectedProduct.images[activeImageIndex] || selectedProduct.images[0]}
+                alt={selectedProduct.name}
+                className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+              />
+
+              {/* Wishlist Button Overlay */}
+              <button
+                onClick={() => toggleWishlist(selectedProduct.id)}
+                className="absolute top-3 right-3 p-2.5 rounded-full bg-white/90 shadow-md text-slate-700 hover:text-rose-500 transition-colors"
+              >
+                <Heart className={`w-5 h-5 ${isWishlisted ? 'fill-rose-500 text-rose-500' : ''}`} />
+              </button>
+
+              {/* Discount Pill */}
+              <div className="absolute top-3 left-3 bg-emerald-600 text-white font-black text-xs px-2.5 py-1 rounded-md shadow">
+                {selectedProduct.discountPercent}% OFF
+              </div>
+            </div>
+
+            {/* Thumbnail selector */}
+            {selectedProduct.images.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {selectedProduct.images.map((img, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setActiveImageIndex(idx)}
+                    className={`w-16 h-20 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
+                      activeImageIndex === idx ? 'border-brand-500 shadow-md scale-95' : 'border-slate-200 opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={img} alt="Thumbnail" className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Local Store Pickup Highlight */}
+            <div className="p-3.5 bg-brand-50 rounded-xl border border-brand-200 text-xs text-brand-900 flex items-start gap-2.5">
+              <MapPin className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">In-Store Trial &amp; Alteration:</span>
+                <p className="text-slate-600 mt-0.5">
+                  Available directly at Rupesh Vastralaya, Shubhai Chowk, Mahua Road, Hajipur. Custom blouse stitching &amp; falls available!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Product Info & Actions */}
+          <div className="md:col-span-6 flex flex-col justify-between space-y-4">
+            <div>
+              {/* Category & Assured Badge */}
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold text-brand-600 uppercase tracking-wider">
+                  {selectedProduct.category} &bull; {selectedProduct.subcategory}
+                </span>
+                <span className="bg-gold-50 text-gold-900 border border-gold-300 px-2 py-0.5 rounded text-[11px] font-bold flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-gold-600" />
+                  Rupesh Vastralaya Assured
+                </span>
+              </div>
+
+              {/* Title */}
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 leading-tight mb-2">
+                {selectedProduct.name}
+              </h2>
+
+              {/* Rating */}
+              <div className="flex items-center gap-2 mb-3">
+                <div className="flex items-center gap-1 bg-emerald-600 text-white px-2 py-0.5 rounded text-xs font-bold">
+                  <span>{selectedProduct.rating}</span>
+                  <Star className="w-3 h-3 fill-white" />
+                </div>
+                <span className="text-xs text-slate-500">
+                  {selectedProduct.ratingCount} Ratings &bull; 85 Verified Store Reviews
+                </span>
+              </div>
+
+              {/* Price Banner */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 mb-4">
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-2xl sm:text-3xl font-black text-slate-900">
+                    ₹{selectedProduct.price.toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-sm text-slate-400 line-through">
+                    ₹{selectedProduct.originalPrice.toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-xs font-extrabold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    {selectedProduct.discountPercent}% OFF
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Inclusive of all taxes &bull; Best wholesale &amp; retail price at Shubhai Chowk
+                </p>
+              </div>
+
+              {/* Color Selector */}
+              {selectedProduct.colors && selectedProduct.colors.length > 0 && (
+                <div className="mb-4">
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-bold text-slate-700">Select Colour:</span>
+                    <span className="text-brand-600 font-medium">{selectedColor}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {selectedProduct.colors.map((color) => (
+                      <button
+                        key={color.name}
+                        onClick={() => setSelectedColor(color.name)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+                          selectedColor === color.name
+                            ? 'border-brand-500 bg-brand-50 text-brand-900 font-bold shadow-sm'
+                            : 'border-slate-200 hover:border-slate-300 text-slate-700'
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/20"
+                          style={{ backgroundColor: color.hex }}
+                        />
+                        <span>{color.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Size Selector */}
+              <div className="mb-4">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-bold text-slate-700">Select Size:</span>
+                  <span className="text-slate-500">Need sizing help? Visit store trial room</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {selectedProduct.sizes.map((sz) => (
+                    <button
+                      key={sz}
+                      onClick={() => setSelectedSize(sz)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+                        selectedSize === sz
+                          ? 'border-brand-500 bg-brand-500 text-white font-bold shadow-sm'
+                          : 'border-slate-200 hover:border-brand-500 text-slate-800 bg-white'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Stock Indicator */}
+              <div className="mb-4 flex items-center gap-2">
+                <span className={`w-2.5 h-2.5 rounded-full ${selectedProduct.inStock ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
+                <span className="text-xs font-bold text-slate-700">
+                  {selectedProduct.inStock ? (
+                    selectedProduct.stockCount < 10 ? (
+                      <span className="text-amber-600">Only {selectedProduct.stockCount} left in Shubhai Chowk showroom!</span>
+                    ) : (
+                      <span className="text-emerald-700">In Stock ({selectedProduct.stockCount} units available)</span>
+                    )
+                  ) : (
+                    <span className="text-rose-600">Currently Out of Stock</span>
+                  )}
+                </span>
+              </div>
+
+              {/* Delivery Pincode Checker */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 mb-4">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700 mb-2">
+                  <span className="flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-brand-600" />
+                    Delivery &amp; Services
+                  </span>
+                  <span className="text-emerald-600">Free Hajipur Delivery</span>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={pincode}
+                    onChange={(e) => setPincode(e.target.value)}
+                    placeholder="Enter Hajipur Pincode"
+                    className="flex-1 px-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                    maxLength={6}
+                  />
+                  <button
+                    onClick={() => setPincodeChecked(true)}
+                    className="px-3 py-1.5 bg-slate-800 text-white text-xs font-bold rounded-lg hover:bg-slate-700"
+                  >
+                    Check
+                  </button>
+                </div>
+                {pincodeChecked && (
+                  <p className="text-[11px] text-emerald-700 font-medium mt-2 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    Delivery available to {pincode} (Hajipur / Vaishali area) by tomorrow evening!
+                  </p>
+                )}
+              </div>
+
+              {/* Product Description & Specifications */}
+              <div className="space-y-2 mb-4 text-xs text-slate-600">
+                <p className="leading-relaxed">{selectedProduct.description}</p>
+                {selectedProduct.features && selectedProduct.features.length > 0 && (
+                  <ul className="space-y-1 pt-1.5 text-[11px] text-slate-600">
+                    {selectedProduct.features.map((feat, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                  <div>
+                    <span className="font-bold text-slate-700">Fabric:</span> {selectedProduct.fabric}
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-700">Occasion:</span> {selectedProduct.occasion}
+                  </div>
+                  <div className="col-span-2">
+                    <span className="font-bold text-slate-700">Care:</span> {selectedProduct.careInstructions}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons: Add to Cart and Buy Now */}
+            <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-3">
+              <button
+                onClick={handleAddToCart}
+                disabled={!selectedProduct.inStock}
+                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-brand-50 hover:bg-brand-100 text-brand-700 border-2 border-brand-500 flex items-center justify-center gap-2 transition-transform active:scale-95"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                <span>Add to Cart</span>
+              </button>
+
+              <button
+                onClick={handleBuyNow}
+                disabled={!selectedProduct.inStock}
+                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-gold-500 hover:bg-gold-600 text-slate-950 shadow-lg flex items-center justify-center gap-2 transition-transform active:scale-95"
+              >
+                <Sparkles className="w-4 h-4 fill-slate-950" />
+                <span>Buy Now (Express)</span>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
