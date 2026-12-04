@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { Product, ProductCategory, OrderStatus, ShopkeeperSubscription } from '../../types';
-import { GOOGLE_SHEET_WEBHOOK_URL, syncOrderToGoogleSheet } from '../../config';
+import { authApi } from '../../lib/supabase';
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -141,6 +141,7 @@ export const ShopkeeperDashboard: React.FC = () => {
     showToast,
     refreshOrdersFromSupabase,
     storeSettings,
+    authEmail,
     updateStoreSettings,
     setIsAdminSettingsModalOpen
   } = useShop();
@@ -218,59 +219,6 @@ export const ShopkeeperDashboard: React.FC = () => {
   // --------------------------------------------------------------------------
   // Admin Account Security & Credential Update State (Settings Tab)
   // --------------------------------------------------------------------------
-  const [securityForm, setSecurityForm] = useState({
-    currentPassword: '',
-    newUserId: localStorage.getItem('rv_admin_user_id') || 'admin',
-    newPassword: '',
-    confirmNewPassword: '',
-  });
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [securityError, setSecurityError] = useState('');
-  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
-
-  const handleUpdateAdminCredentials = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSecurityError('');
-
-    const storedPassword = localStorage.getItem('rv_admin_password') || 'rupesh@123';
-
-    if (securityForm.currentPassword !== storedPassword) {
-      setSecurityError('Current password is incorrect. Please re-enter.');
-      return;
-    }
-
-    if (!securityForm.newUserId.trim()) {
-      setSecurityError('New Admin User ID cannot be empty.');
-      return;
-    }
-
-    if (securityForm.newPassword.length < 6) {
-      setSecurityError('New password must be at least 6 characters.');
-      return;
-    }
-
-    if (securityForm.newPassword !== securityForm.confirmNewPassword) {
-      setSecurityError('New password and confirmation password do not match.');
-      return;
-    }
-
-    setIsSavingSecurity(true);
-    setTimeout(() => {
-      localStorage.setItem('rv_admin_user_id', securityForm.newUserId.trim());
-      localStorage.setItem('rv_admin_password', securityForm.newPassword);
-
-      setIsSavingSecurity(false);
-      setSecurityForm({
-        currentPassword: '',
-        newUserId: securityForm.newUserId.trim(),
-        newPassword: '',
-        confirmNewPassword: '',
-      });
-      showToast('Admin credentials updated successfully! New User ID & Password are now active.', 'success');
-    }, 300);
-  };
-
   // --------------------------------------------------------------------------
   // Shopkeeper Subscription & Live Countdown Management (localStorage linked)
   // --------------------------------------------------------------------------
@@ -1509,7 +1457,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                   <span>Sync</span>
                 </button>
 
-                <span className="text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5" title={GOOGLE_SHEET_WEBHOOK_URL}>
+                <span className="text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   <span>Google Sheet: Active</span>
                 </span>
@@ -1743,145 +1691,28 @@ export const ShopkeeperDashboard: React.FC = () => {
               {/* Grid: 1. Account Security & Credential Update Form */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-7 bg-slate-50 p-5 rounded-2xl border border-slate-200 text-xs space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-brand-100 text-brand-700 flex items-center justify-center font-bold">
-                        <KeyRound className="w-4 h-4 text-brand-600" />
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-slate-900 text-sm">Change Admin User ID &amp; Password</h4>
-                        <p className="text-[11px] text-slate-500">Update the login credentials used to access this merchant dashboard</p>
-                      </div>
+                  <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-100 text-brand-700"><KeyRound className="h-4 w-4" /></div>
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">Supabase account security</h4>
+                      <p className="text-[11px] text-slate-500">Merchant access is tied to the verified account {authEmail || ''}.</p>
                     </div>
                   </div>
-
-                  {securityError && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                      <span>{securityError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleUpdateAdminCredentials} className="space-y-3.5">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Current Password *
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showCurrentPassword ? 'text' : 'password'}
-                          placeholder="Enter your current password"
-                          value={securityForm.currentPassword}
-                          onChange={(e) => {
-                            setSecurityForm({ ...securityForm, currentPassword: e.target.value });
-                            setSecurityError('');
-                          }}
-                          required
-                          className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                        />
-                        <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                        <button
-                          type="button"
-                          onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                          className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                        >
-                          {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-200">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        New Admin User ID *
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          placeholder="e.g. store_manager or rupesh_vastralaya"
-                          value={securityForm.newUserId}
-                          onChange={(e) => {
-                            setSecurityForm({ ...securityForm, newUserId: e.target.value });
-                            setSecurityError('');
-                          }}
-                          required
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                        />
-                        <Users className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                      </div>
-                      <span className="text-[10px] text-slate-500 mt-0.5 block">
-                        Used to log in on the Merchant Admin portal
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          New Password *
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={showNewPassword ? 'text' : 'password'}
-                            placeholder="Min 6 characters"
-                            value={securityForm.newPassword}
-                            onChange={(e) => {
-                              setSecurityForm({ ...securityForm, newPassword: e.target.value });
-                              setSecurityError('');
-                            }}
-                            required
-                            className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                          />
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                          <button
-                            type="button"
-                            onClick={() => setShowNewPassword(!showNewPassword)}
-                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                          >
-                            {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Confirm New Password *
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="password"
-                            placeholder="Re-type new password"
-                            value={securityForm.confirmNewPassword}
-                            onChange={(e) => {
-                              setSecurityForm({ ...securityForm, confirmNewPassword: e.target.value });
-                              setSecurityError('');
-                            }}
-                            required
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                          />
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isSavingSecurity}
-                      className="w-full py-3 bg-brand-900 hover:bg-slate-900 text-gold-300 font-bold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-2 transition-transform active:scale-98 mt-2 cursor-pointer"
-                    >
-                      {isSavingSecurity ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin text-gold-400" />
-                          <span>Saving Updated Credentials...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="w-4 h-4 text-gold-400" />
-                          <span>Update Admin User ID &amp; Password</span>
-                        </>
-                      )}
-                    </button>
-                  </form>
+                  <p className="leading-relaxed text-slate-600">Passwords are managed by Supabase Auth. Use email recovery to change the password for this account.</p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!authEmail) return;
+                      try {
+                        const result = await authApi.recoverPassword(authEmail);
+                        showToast(result.message, 'info');
+                      } catch (error) {
+                        showToast(error instanceof Error ? error.message : 'Password recovery could not be started.', 'warning');
+                      }
+                    }}
+                    className="rounded-xl bg-brand-900 px-4 py-2.5 font-bold text-gold-300 shadow-md hover:bg-slate-900"
+                  >Send password recovery email</button>
                 </div>
-
                 {/* 2. Registered Store Profile & Legal Information */}
                 <div className="lg:col-span-5 space-y-4">
                   <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 text-xs space-y-3">
@@ -1949,7 +1780,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                       <span>Security Persistence</span>
                     </div>
                     <p className="text-[11px] text-emerald-800 leading-relaxed">
-                      Your updated credentials are encrypted and stored safely. Any subsequent login or reset flow will immediately respect your new User ID and Password.
+                      Supabase Auth manages the password. Browser storage cannot grant merchant access.
                     </p>
                   </div>
                 </div>
@@ -1985,19 +1816,11 @@ export const ShopkeeperDashboard: React.FC = () => {
             <button
               onClick={async () => {
                 showToast('Sending test ping to Google Sheet...', 'info');
-                const ok = await syncOrderToGoogleSheet({
-                  timestamp: new Date().toISOString(),
-                  action: 'TEST_WEBHOOK_PING',
-                  storeName: 'Rupesh Vastralaya & Shopping Mall',
-                  location: 'Shubhai Chowk, Mahua Road, Hajipur, Bihar (844102)',
-                  contact: '+91 6206875074',
-                  merchantEmail: subscription.email,
-                  note: 'Live Google Sheet Webhook integration test',
-                });
-                if (ok) {
-                  showToast('Test ping dispatched to Google Sheet Webhook!', 'success');
-                } else {
-                  showToast('Webhook ping attempted.', 'info');
+                try {
+                  const result = await authApi.testSheets();
+                  showToast(result.ok ? 'Test ping dispatched to Google Sheets.' : 'Google Sheets webhook is not configured.', result.ok ? 'success' : 'warning');
+                } catch (error) {
+                  showToast(error instanceof Error ? error.message : 'Google Sheets test failed.', 'warning');
                 }
               }}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow flex items-center gap-1.5 transition-colors cursor-pointer"

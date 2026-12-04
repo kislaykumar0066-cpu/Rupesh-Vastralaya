@@ -1,111 +1,102 @@
-# Rupesh Vastralaya & Shopping Mall
+﻿# Rupesh Vastralaya & Shopping Mall
 
-> **Modern Flipkart-Inspired Indian Fashion E-Commerce Platform**  
-> **Location:** Shubhai Chowk, Mahua Road, Hajipur, Bihar (844102)  
-> **Phone & WhatsApp:** +91 6206875074  
-> **Tech Stack:** React 18, TypeScript, Vite, Tailwind CSS, Lucide React  
+React, TypeScript and Vite storefront for Rupesh Vastralaya, with a Node/Express API for Supabase Auth, customer data, orders, merchant operations, and the optional Google Sheets webhook.
 
----
+## Architecture
 
-## 🌟 Overview
-
-This project is a bespoke, client-ready web platform built for **Rupesh Vastralaya & Shopping Mall**, a premier Indian garments retail and wholesale destination in Hajipur, Bihar. It seamlessly integrates three comprehensive experiences:
-
-1. 🛍️ **Customer Storefront:** Modern Indian ethnic fashion shopping experience with Flipkart-inspired blue & gold styling, Category Navigation Bar with instant filtering, rich promotional hero banners, department showcases (Ladies Wear, Gents Wear, Kids Wear), Deal of the Day countdown timer, detailed product specifications modal with Hajipur pincode checking, shopping cart drawer, simulated express checkout, automated real-time **Google Sheet Webhook sync**, real-time **Supabase customer & order sync**, printable **Retail Purchase Invoices** with GSTIN, and physical showroom showcase at Shubhai Chowk.
-2. 📊 **Shopkeeper Dashboard & Admin Portal:** An interactive management back-office for store owners featuring:
-   - **Strict Two-Portal Security Gate**: Distinct Customer Login (mobile auto-recognition via Supabase `customers` table) and Admin Login (Admin Phone `6206875074`, User ID & Password with SMS OTP recovery flow).
-   - **Clickable Admin Profile & Settings Modal**: Edit Store Profile (Email, Mobile, GSTIN `10MXOPK2445Q1ZT`), change Admin credentials (with current password verification), and access private WaaS Business Packages.
-   - **7-Day Free Trial & Annual Subscription Paywall**: Live countdown ticker, `localStorage` per-email account tracking, demo expiry simulation button, and annual renewal overlay (First-year launch offer: ₹10,499/yr, saving ₹4,500).
-   - **AI Catalog Image Enhancer**: Direct device/gallery image upload with client-side Canvas AI studio lighting and backdrop framing.
-   - **Stock Management with Instant Search**: Real-time filtering by garment title, category, or SKU.
-   - **Customer Order Queue & Bill Generator**: 1-click **Generate Bill** button on every order creating an authentic retail tax invoice with GST breakdown and print/PDF support.
-   - **Supabase & Google Sheet Automation**: Live dual sync of orders and customers.
-3. 💎 **Three Business Packages Comparison (Admin Only):** A comprehensive comparison matrix presenting the 3 development tiers (Starter, Business Pro, Enterprise Advance) exclusively reserved for client proposals and consultations inside the Admin Portal.
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Start the Local Development Server
-Open your terminal in this project folder and run:
-
-```bash
-npm run dev
+```mermaid
+flowchart TD
+  Visitor[Public visitor] --> Store[React storefront]
+  Store --> Products[Product catalog and cart]
+  Products -->|Checkout or account| AuthUI[Email/password auth UI]
+  AuthUI --> API[Same-origin Express API]
+  API --> SupabaseAuth[Supabase Auth]
+  API --> SessionDB[(auth_sessions: opaque cookie hash + encrypted tokens)]
+  API --> RoleDB[(admin_users: server-provisioned membership)]
+  API -->|User access token; RLS enforced| CustomerDB[(customers / orders)]
+  API -->|Admin-verified server key| MerchantOps[Merchant operations]
+  API -->|Optional server-only webhook| Sheets[Google Sheets]
+  Store -. cart only .-> BrowserStorage[localStorage]
+  API --> Cookie[HttpOnly SameSite session cookie]
 ```
 
-### 2. View in Browser
-Open your browser and navigate to the displayed URL:
-```text
-http://localhost:5173
+- Store browsing, product details, and cart use are public. Checkout and account data require a verified customer session.
+- The browser uses no Supabase Auth client and stores no passwords, Supabase tokens, or roles. Its cart and non-auth storefront preferences remain in local storage; the pending checkout/account action is only a transient session-storage hint.
+- The API stores random opaque session identifiers in an HttpOnly, SameSite=Strict cookie. Supabase tokens are AES-256-GCM encrypted in `auth_sessions`; cookie IDs and CSRF values are stored as hashes. New sign-ins rotate session IDs. Logout invalidates all sessions for that Supabase user.
+- Admin status comes only from `admin_users`, checked by the API. User metadata, browser storage, and customer registration cannot grant it.
+- Customer API calls use the authenticated user’s Supabase access token so PostgreSQL RLS restricts access by `auth.uid()`. Admin endpoints are guarded by the server-side role check.
+
+## Requirements
+
+- Node.js 20 or newer
+- A Supabase project with email/password enabled
+- A Supabase server-only secret/service-role key, used only by the API and admin provisioning script
+
+## Local setup
+
+1. Install dependencies and create `.env` from `.env.example`.
+
+   ```powershell
+   npm install
+   Copy-Item .env.example .env
+   ```
+
+2. Fill in the server variables. `SESSION_ENCRYPTION_KEY` must decode from base64 to exactly 32 random bytes. Generate one with:
+
+   ```powershell
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+   ```
+
+   Do not add Supabase secrets or the Google Sheets webhook to any `VITE_*` variable. The API fails on startup if its required keys are missing; it does not fall back to demo authentication.
+
+3. In Supabase, enable email/password sign-in and email confirmation. Set the Site URL and allowed redirect URL to `http://localhost:5173/auth/callback`. Configure production SMTP before enabling customer registration in production. Leave the standard Supabase confirmation/recovery flow redirecting to the callback. The callback accepts Supabase verification tokens in the URL fragment or a `token_hash` query and immediately removes them from browser history.
+
+4. Run the non-destructive migration in `supabase/migrations/202612040001_auth_sessions_and_ownership.sql` using the Supabase SQL editor or your normal migration runner. It preserves existing customer/order rows, adds ownership columns and secure tables, and replaces existing `customers`/`orders` RLS policies with ownership policies. Existing customer rows are linked only when a verified email has exactly one unclaimed match; ambiguous rows remain unlinked for manual review.
+
+5. Start the API and Vite in separate terminals:
+
+   ```powershell
+   npm run server:dev
+   npm run dev
+   ```
+
+   Vite proxies `/api` to the local API. The app expects the API and browser app to share one origin.
+
+## Provision the first admin
+
+1. Register the intended merchant email through Supabase Auth (or the customer form), then verify that email.
+2. Copy that account’s UUID from Supabase Authentication → Users.
+3. With server env configured, grant its admin membership:
+
+   ```powershell
+   npm run admin:role -- <verified-auth-user-uuid> grant
+   ```
+
+4. Revoke access and invalidate that user's server sessions when needed:
+
+   ```powershell
+   npm run admin:role -- <auth-user-uuid> revoke
+   ```
+
+There is no admin self-registration or default merchant password. Keep `SUPABASE_SECRET_KEY` (or legacy `SUPABASE_SERVICE_ROLE_KEY`) out of frontend builds and public source control.
+
+## Production deployment
+
+- Build with `npm run build` and run the Node API with `npm start`. The Express process serves `dist` and `/api` on the same origin.
+- Configure `APP_ORIGIN` and `ALLOWED_ORIGINS` to the exact HTTPS site origin. Set `NODE_ENV=production`; the session cookie then uses the `__Host-` prefix and Secure flag. If deployed behind a proxy, set `TRUST_PROXY_HOPS` to the known proxy hop count.
+- Store all server environment variables in the deployment secret manager. Keep Supabase secret key and `SESSION_ENCRYPTION_KEY` server-only. Back up the encryption key securely; changing it invalidates encrypted sessions, requiring users to sign in again.
+- Configure Supabase Site URL, callback redirect allowlist, email templates, and production SMTP for the deployed HTTPS origin.
+- Static-only/standalone HTML hosting cannot provide secure authentication. The API must be deployed; when it is missing or misconfigured, auth-dependent operations fail closed.
+
+## Existing integrations and records
+
+- The storefront catalog and some dashboard-only product/settings presentation remain the project's existing client-side data model. Customer profiles, orders, and invoices use the authenticated backend. The Google Sheets webhook is now configured only as `GOOGLE_SHEET_WEBHOOK_URL` on the API; order sync is attempted after the Supabase order insert, and merchant connection tests are admin-only.
+- The migration preserves database rows. Rows that cannot be safely linked by one verified email are not exposed to a customer and need operator review. Review existing table columns and Supabase grants before running the migration in a non-development environment; it assumes the existing public `customers` and `orders` tables used by this application.
+
+## Checks
+
+```powershell
+npm run build
 ```
 
----
-
-## ⚡ Key Highlights & Features
-
-### 🛍️ Customer Experience
-- **Flipkart Blue & Golden Accents**: Familiar, trustworthy Indian e-commerce layout with official brand logo (`/logo.png`).
-- **Category Navigation Bar**: Clickable category tabs (**All Garments**, **Ladies Wear**, **Sarees & Lehengas**, **Gents Wear**, **Sherwanis & Suits**, **Kids Wear**, **Festive Boys & Girls**, and **Full Catalogue & Filters**) with dynamic case-insensitive filtering.
-- **Retail Bill Generator**: Printable A4 retail invoice modal with GST breakdown (CGST 2.5%, SGST 2.5%), auto-generated invoice number, and `window.print()` support.
-- **Express Checkout**: Automated customer order generation with instant dispatch to Google Sheets.
-
-### 📊 Merchant & Admin Experience
-- **Subscription Management**: 7-Day trial countdown (Days, Hours, Minutes, Seconds) and 365-day annual plan tracking tied to the merchant's login email in `localStorage`.
-- **Demo Controls**: Instant buttons to simulate trial expiry, reset to a fresh 7-day trial, or switch merchant accounts for client presentations.
-- **Annual Plan Paywall**: First-year launch discount (₹10,499/year instead of ₹14,999/year, Save ₹4,500) with simulated payment activation.
-- **AI Studio Enhancer**: Transforms raw mobile photos of garments into catalog-ready studio images on HTML5 Canvas.
-- **Google Sheet Webhook**: Default endpoint pre-configured in `src/config.ts` and `.env` (`https://script.google.com/macros/s/AKfycbzo...`) for automated order logging.
-
----
-
-## 📁 Project Architecture
-
-```text
-├── src/
-│   ├── config.ts                       # Global config (Google Sheet Webhook URL & syncOrderToGoogleSheet)
-│   ├── components/
-│   │   ├── common/
-│   │   │   ├── Header.tsx              # Top bar, switcher pills, category strip, search dropdown
-│   │   │   ├── Footer.tsx              # Value trust badges, Shubhai Chowk address, helpline
-│   │   │   ├── NotificationToast.tsx   # Interactive toast notifications for user & admin actions
-│   │   │   └── RetailInvoiceModal.tsx  # Printable retail cash memo & tax invoice with GST breakdown
-│   │   ├── storefront/
-│   │   │   ├── HeroBanner.tsx          # Grand wedding & festive carousel slider
-│   │   │   ├── CategoryShowcase.tsx    # Ladies, Gents, Kids wear cards
-│   │   │   ├── DealsCarousel.tsx       # Deal of the day with live countdown timer
-│   │   │   ├── ProductCard.tsx         # Flipkart-style garment cards with Pro Studio & discount badges
-│   │   │   ├── ProductDetailModal.tsx  # Multi-image gallery, size & color chips, Hajipur delivery check
-│   │   │   ├── ProductListing.tsx      # Catalogue with price, category, stock filters and sorting
-│   │   │   ├── CartDrawer.tsx          # Slide-out cart with quantity controls and discount breakdown
-│   │   │   ├── CheckoutModal.tsx       # Customer address form & celebratory order receipt
-│   │   │   ├── CustomerAccountModal.tsx# Profile preview: My Orders, Saved Addresses, Wishlist
-│   │   │   └── StoreInfoSection.tsx    # Showroom address, timings, map & helpline
-│   │   ├── dashboard/
-│   │   │   └── ShopkeeperDashboard.tsx # Overview, Products CRUD, Stock adjuster, Orders, Customers, Reports, Subscription Paywall & Demo Controls
-│   │   └── packages/
-│   │       └── BusinessPackages.tsx    # Starter, Business Pro & Enterprise comparison (No prices)
-│   ├── context/
-│   │   └── ShopContext.tsx             # Central reactive state management for cart, products, orders & invoices
-│   ├── data/
-│   │   └── mockData.ts                 # Curated realistic Indian garments & Hajipur orders data
-│   ├── types/
-│   │   └── index.ts                    # Clean TypeScript interfaces (Product, Order, Customer, ShopkeeperSubscription)
-│   ├── App.tsx                         # Main view router & persistent global modals
-│   ├── main.tsx                        # Application mount point
-│   └── index.css                       # Tailwind directives and custom scrollbars
-├── .env                                # Active environment variables (VITE_GOOGLE_SHEET_WEBHOOK_URL)
-├── .env.example                        # Example environment template
-├── package.json
-├── tailwind.config.js                  # Royal blue (#2874f0) & subtle gold (#f59e0b) design system
-├── tsconfig.json
-└── vite.config.ts
-```
-
----
-
-## 🏪 Store Information
-- **Store Name:** Rupesh Vastralaya & Shopping Mall
-- **Address:** Shubhai Chowk, Mahua Road, Hajipur, Vaishali District, Bihar - 844102
-- **Registered GSTIN:** 10MXOPK2445Q1ZT
-- **Helpline & WhatsApp:** +91 6206875074
-- **Working Hours:** Monday to Sunday: 9:30 AM – 9:00 PM
+Live registration, verification email, recovery email, session refresh/expiry, RLS isolation, and Sheets delivery require a configured Supabase project, applied migration, verified SMTP/redirect configuration, and valid server secrets. The repository does not include those secrets, so those environment-dependent checks must be run after setup.

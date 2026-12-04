@@ -4,16 +4,11 @@ import {
   Settings, 
   Store, 
   ShieldCheck, 
-  KeyRound, 
   Phone, 
   Mail, 
   MapPin, 
   FileText, 
-  Lock, 
-  Eye, 
-  EyeOff, 
   Check, 
-  AlertCircle, 
   Sparkles,
   Layers,
   Crown
@@ -31,7 +26,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
     setCurrentView
   } = useShop();
 
-  const [activeTab, setActiveTab] = useState<'store' | 'credentials' | 'packages'>('store');
+  const [activeTab, setActiveTab] = useState<'store' | 'packages'>('store');
 
   // Store & Contact Settings Form State
   const [storeForm, setStoreForm] = useState({
@@ -55,18 +50,6 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
       pincode: storeSettings.pincode,
     });
   }, [storeSettings, isAdminSettingsModalOpen]);
-
-  // Credentials Form State
-  const [securityForm, setSecurityForm] = useState({
-    currentPassword: '',
-    newUserId: localStorage.getItem('rv_admin_user_id') || 'admin',
-    newPassword: '',
-    confirmNewPassword: '',
-  });
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [securityError, setSecurityError] = useState('');
-  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
 
   if (!isAdminSettingsModalOpen) return null;
 
@@ -93,49 +76,6 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
     });
 
     setIsAdminSettingsModalOpen(false);
-  };
-
-  const handleSaveCredentials = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSecurityError('');
-
-    const storedPassword = localStorage.getItem('rv_admin_password') || 'rupesh@123';
-
-    if (securityForm.currentPassword !== storedPassword) {
-      setSecurityError('Current password is incorrect. Please re-enter.');
-      return;
-    }
-
-    if (!securityForm.newUserId.trim()) {
-      setSecurityError('New Admin User ID cannot be empty.');
-      return;
-    }
-
-    if (securityForm.newPassword.length < 6) {
-      setSecurityError('New password must be at least 6 characters long.');
-      return;
-    }
-
-    if (securityForm.newPassword !== securityForm.confirmNewPassword) {
-      setSecurityError('New password and confirmation password do not match.');
-      return;
-    }
-
-    setIsSavingSecurity(true);
-    setTimeout(() => {
-      localStorage.setItem('rv_admin_user_id', securityForm.newUserId.trim());
-      localStorage.setItem('rv_admin_password', securityForm.newPassword);
-
-      setIsSavingSecurity(false);
-      setSecurityForm({
-        currentPassword: '',
-        newUserId: securityForm.newUserId.trim(),
-        newPassword: '',
-        confirmNewPassword: '',
-      });
-      showToast('Admin credentials updated successfully! New User ID and Password are now active.', 'success');
-      setIsAdminSettingsModalOpen(false);
-    }, 300);
   };
 
   return (
@@ -188,19 +128,6 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
           >
             <Store className="w-4 h-4 text-brand-600" />
             <span>Store &amp; Contact Settings</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('credentials')}
-            className={`py-3 px-3.5 border-b-2 flex items-center gap-1.5 transition-colors shrink-0 ${
-              activeTab === 'credentials'
-                ? 'border-brand-600 text-brand-700 font-extrabold bg-white rounded-t-lg'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            <KeyRound className="w-4 h-4 text-amber-600" />
-            <span>Admin Login Credentials</span>
           </button>
 
           <button
@@ -349,144 +276,6 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
                 >
                   <Check className="w-4 h-4 text-gold-300" />
                   <span>Save Store &amp; Invoice Settings</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 2: ADMIN LOGIN CREDENTIALS */}
-          {activeTab === 'credentials' && (
-            <form onSubmit={handleSaveCredentials} className="space-y-4">
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-start gap-2">
-                <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <p>
-                  Updating your credentials will take effect immediately. Future admin sign-ins and password resets will require these newly saved credentials.
-                </p>
-              </div>
-
-              {securityError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                  <span>{securityError}</span>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Current Admin Password *
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showCurrentPassword ? 'text' : 'password'}
-                      placeholder="Enter your current password"
-                      value={securityForm.currentPassword}
-                      onChange={(e) => {
-                        setSecurityForm({ ...securityForm, currentPassword: e.target.value });
-                        setSecurityError('');
-                      }}
-                      required
-                      className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-gold-500 outline-none"
-                    />
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    <button
-                      type="button"
-                      onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                      className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                    >
-                      {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    New Admin User ID *
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="e.g. admin or store_manager"
-                      value={securityForm.newUserId}
-                      onChange={(e) => {
-                        setSecurityForm({ ...securityForm, newUserId: e.target.value });
-                        setSecurityError('');
-                      }}
-                      required
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-gold-500 outline-none font-mono"
-                    />
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                  </div>
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    Used to sign in on the Admin / Shopkeeper Portal
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      New Password *
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showNewPassword ? 'text' : 'password'}
-                        placeholder="Min 6 characters"
-                        value={securityForm.newPassword}
-                        onChange={(e) => {
-                          setSecurityForm({ ...securityForm, newPassword: e.target.value });
-                          setSecurityError('');
-                        }}
-                        required
-                        className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-gold-500 outline-none"
-                      />
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPassword(!showNewPassword)}
-                        className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                      >
-                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Confirm New Password *
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="password"
-                        placeholder="Re-type new password"
-                        value={securityForm.confirmNewPassword}
-                        onChange={(e) => {
-                          setSecurityForm({ ...securityForm, confirmNewPassword: e.target.value });
-                          setSecurityError('');
-                        }}
-                        required
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 font-semibold focus:ring-2 focus:ring-gold-500 outline-none"
-                      />
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAdminSettingsModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingSecurity}
-                  className="px-6 py-2.5 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl font-bold flex items-center gap-1.5 shadow transition-transform active:scale-95 cursor-pointer"
-                >
-                  <Check className="w-4 h-4 text-gold-300" />
-                  <span>Update Admin Credentials</span>
                 </button>
               </div>
             </form>

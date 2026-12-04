@@ -27,7 +27,6 @@ export const Header: React.FC = () => {
   const {
     authRole,
     currentCustomer,
-    adminMobile,
     logout,
     setIsLoginModalOpen,
     storeSettings,

@@ -620,13 +620,10 @@ export const INITIAL_CUSTOMERS: Customer[] = [
   }
 ];
 
-export const GOOGLE_SHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbzo2J6_bdGUB-Jv7-G9pzWGj6wZcsO5hvCVZm64vJsvu1kXjh941wl8Bvj5DWA7BjTh_w/exec';
-
 export const STORE_INFO = {
   name: 'Rupesh Vastralaya & Shopping Mall',
   tagline: "Shubhai Chowk's Premier Destination for Sarees, Suits, Sherwanis & Family Fashion",
   established: 'Since 2011',
-  googleSheetWebhookUrl: GOOGLE_SHEET_WEBHOOK_URL,
   address: {
     street: 'Shubhai Chowk, Mahua Road',
     city: 'Hajipur',

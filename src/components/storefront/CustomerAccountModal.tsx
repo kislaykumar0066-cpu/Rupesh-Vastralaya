@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { OrderStatus, Customer } from '../../types';
-import { findCustomerByPhone, fetchCustomerOrdersByPhone } from '../../lib/supabase';
 
 const TRACKING_STEPS: { status: OrderStatus; label: string; desc: string }[] = [
   { status: 'Order Placed', label: 'Order Placed', desc: 'Received at Shubhai Chowk' },
@@ -63,7 +62,6 @@ export const CustomerAccountModal: React.FC = () => {
     addToCart,
     setActiveInvoiceOrder,
     currentCustomer,
-    loginAsCustomer,
     logout,
     refreshOrdersFromSupabase,
     showToast,
@@ -73,68 +71,7 @@ export const CustomerAccountModal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'orders' | 'profile' | 'addresses' | 'wishlist'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Phone lookup state for returning visitors without an active session
-  const [lookupPhone, setLookupPhone] = useState('');
-  const [isSearchingLookup, setIsSearchingLookup] = useState(false);
-  const [lookupError, setLookupError] = useState('');
-
-  if (!isAccountOpen) return null;
-
-  // Handle mobile number lookup
-  const handleLookupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLookupError('');
-    const clean = lookupPhone.replace(/\D/g, '').slice(-10);
-    if (clean.length !== 10) {
-      setLookupError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
-
-    setIsSearchingLookup(true);
-
-    try {
-      // 1. Check Supabase `customers` table
-      const foundCust = await findCustomerByPhone(clean);
-      // 2. Fetch past orders from Supabase `orders` table
-      const supabaseOrders = await fetchCustomerOrdersByPhone(clean);
-
-      // Check existing in-memory orders as well
-      const localOrders = orders.filter((o) => {
-        const oPhone = o.customerPhone.replace(/\D/g, '').slice(-10);
-        return oPhone === clean;
-      });
-
-      const totalFoundOrders = supabaseOrders.length > 0 ? supabaseOrders.length : localOrders.length;
-
-      if (foundCust || totalFoundOrders > 0) {
-        const customerProfile: Customer = foundCust || {
-          id: `cust-${clean}`,
-          name: localOrders[0]?.customerName || 'Valued Shopper',
-          phone: clean,
-          email: localOrders[0]?.customerEmail || '',
-          street: localOrders[0]?.shippingAddress.street || 'Shubhai Chowk',
-          landmark: localOrders[0]?.shippingAddress.landmark || '',
-          city: localOrders[0]?.shippingAddress.city || 'Hajipur',
-          pincode: localOrders[0]?.shippingAddress.pincode || '844102',
-          state: localOrders[0]?.shippingAddress.state || 'Bihar',
-          totalOrders: totalFoundOrders,
-          totalSpent: 0,
-          lastOrderDate: 'Recently',
-          status: 'Active',
-        };
-
-        loginAsCustomer(customerProfile);
-        showToast(`Orders loaded for +91 ${clean}! Welcome back, ${customerProfile.name}.`, 'success');
-      } else {
-        setLookupError(`No orders found for +91 ${clean} yet. Place an order or check your number.`);
-      }
-    } catch (err) {
-      console.warn('Lookup error:', err);
-      setLookupError('Could not connect to database. Please check your connection and try again.');
-    } finally {
-      setIsSearchingLookup(false);
-    }
-  };
+  if (!currentCustomer) return null;
 
   const wishlistedProducts = products.filter((p) => wishlist.includes(p.id));
 
@@ -155,15 +92,8 @@ export const CustomerAccountModal: React.FC = () => {
     .map((w) => w[0].toUpperCase())
     .join('') || 'RV';
 
-  // Filter orders for this customer if a customer phone is known
-  const cleanPhone = customerPhone.replace(/\D/g, '').slice(-10);
-  const customerOrders = orders.filter((o) => {
-    if (!cleanPhone) return true;
-    const oPhone = o.customerPhone.replace(/\D/g, '').slice(-10);
-    return oPhone === cleanPhone || o.customerName.toLowerCase() === customerName.toLowerCase();
-  });
-
-  const displayedOrders = customerOrders;
+  // The server returns only orders owned by the authenticated Supabase user.
+  const displayedOrders = orders;
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -211,15 +141,11 @@ export const CustomerAccountModal: React.FC = () => {
             {currentCustomer && (
               <button
                 type="button"
-                onClick={() => {
-                  logout();
-                  setLookupPhone('');
-                  setLookupError('');
-                }}
+                onClick={() => { void logout(); }}
                 className="text-[11px] text-brand-200 hover:text-white underline cursor-pointer hidden sm:inline"
-                title="Search orders for another mobile number"
+                title="Sign out of your account"
               >
-                (Switch Mobile)
+                Sign out
               </button>
             )}
             <button
@@ -232,94 +158,7 @@ export const CustomerAccountModal: React.FC = () => {
           </div>
         </div>
 
-        {/* ======================================================== */}
-        {/* CASE A: NO ACTIVE SESSION -> PROMPT 10-DIGIT MOBILE LOOKUP */}
-        {/* ======================================================== */}
-        {!currentCustomer ? (
-          <div className="p-6 sm:p-10 flex flex-col items-center justify-center text-center max-w-lg mx-auto space-y-5">
-            <div className="w-16 h-16 rounded-3xl bg-brand-50 text-brand-600 flex items-center justify-center border border-brand-200 shadow-sm">
-              <Package className="w-8 h-8 text-brand-600" />
-            </div>
-
-            <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-                Track Your Orders &amp; E-Invoices
-              </h3>
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                Enter your 10-digit mobile number below to retrieve your live garment shipments, delivery tracking, and official GST purchase invoices.
-              </p>
-            </div>
-
-            {lookupError && (
-              <div className="w-full p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center justify-center gap-2">
-                <span>{lookupError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleLookupSubmit} className="w-full space-y-3">
-              <div className="relative text-left">
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                  Customer Mobile Number
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-2.5 text-xs font-bold text-slate-400">
-                    +91
-                  </span>
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    required
-                    placeholder="e.g. 9431458210"
-                    value={lookupPhone}
-                    onChange={(e) => {
-                      setLookupPhone(e.target.value.replace(/\D/g, ''));
-                      setLookupError('');
-                    }}
-                    className="w-full pl-12 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm font-bold tracking-wider font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    autoFocus
-                  />
-                  <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3" />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSearchingLookup || lookupPhone.length !== 10}
-                className="w-full py-3 bg-brand-500 hover:bg-brand-600 disabled:bg-slate-300 text-white font-bold rounded-xl shadow-md text-sm flex items-center justify-center gap-2 transition-transform active:scale-98 cursor-pointer"
-              >
-                {isSearchingLookup ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    <span>Searching Supabase Cloud...</span>
-                  </>
-                ) : (
-                  <>
-                    <Search className="w-4 h-4 text-gold-300" />
-                    <span>Look Up My Orders</span>
-                  </>
-                )}
-              </button>
-            </form>
-
-            <div className="pt-2 border-t border-slate-100 w-full flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAccountOpen(false);
-                  setCurrentView('storefront');
-                }}
-                className="text-xs text-brand-600 hover:text-brand-800 font-bold hover:underline flex items-center gap-1"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span>Browse Storefront &amp; Catalog Instead</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          /* ======================================================== */
-          /* CASE B: ACTIVE CUSTOMER SESSION -> FULL ACCOUNT TABS */
-          /* ======================================================== */
-          <>
+        <>
             {/* Account Tabs */}
             <div className="flex border-b border-slate-200 bg-slate-50 px-4 sm:px-6 overflow-x-auto text-xs font-bold text-slate-600">
               <button
@@ -633,7 +472,6 @@ export const CustomerAccountModal: React.FC = () => {
               )}
             </div>
           </>
-        )}
 
       </div>
     </div>

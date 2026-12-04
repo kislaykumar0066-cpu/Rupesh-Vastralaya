@@ -14,6 +14,7 @@ import { CheckoutModal } from './components/storefront/CheckoutModal';
 import { CustomerAccountModal } from './components/storefront/CustomerAccountModal';
 import { RetailInvoiceModal } from './components/common/RetailInvoiceModal';
 import { TwoPortalLoginGate } from './components/common/TwoPortalLoginGate';
+import { AuthCallback } from './components/common/AuthCallback';
 import { ShopkeeperDashboard } from './components/dashboard/ShopkeeperDashboard';
 import { ShopkeeperProfileSettingsModal } from './components/dashboard/ShopkeeperProfileSettingsModal';
 import { BusinessPackages } from './components/packages/BusinessPackages';
@@ -21,6 +22,8 @@ import { ShieldCheck, Lock, ArrowRight } from 'lucide-react';
 
 export const App: React.FC = () => {
   const { currentView, setCurrentView, authRole, setIsLoginModalOpen } = useShop();
+
+  if (window.location.pathname === '/auth/callback') return <AuthCallback />;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 selection:bg-brand-500 selection:text-white">
