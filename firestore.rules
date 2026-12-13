@@ -1,0 +1,11 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All application data is accessed through the same-origin Express API.
+    // Firebase Admin SDK bypasses rules only on the trusted server.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

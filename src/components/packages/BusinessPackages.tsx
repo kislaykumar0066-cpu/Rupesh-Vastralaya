@@ -51,7 +51,6 @@ const PACKAGES: PackageTier[] = [
       'Order Status & Fulfillment Queue': false,
       'Coupons & Festival Discount Codes': false,
       'VIP Loyalty Rewards': false,
-      'GST Invoice Generator': false,
       'Advanced Sales Analytics & AI Insights': false,
     },
     ctaText: 'Select Starter Package'
@@ -83,7 +82,6 @@ const PACKAGES: PackageTier[] = [
       'Order Status & Fulfillment Queue': true,
       'Coupons & Festival Discount Codes': true,
       'VIP Loyalty Rewards': false,
-      'GST Invoice Generator': false,
       'Advanced Sales Analytics & AI Insights': false,
     },
     ctaText: 'Choose Business Pro (Recommended)'
@@ -93,10 +91,9 @@ const PACKAGES: PackageTier[] = [
     name: 'ENTERPRISE – ADVANCE',
     tagline: 'High-Scale Retail & AI Innovations',
     badge: 'ENTERPRISE GRADE',
-    description: 'All Pro capabilities expanded with GST compliance, loyalty point systems, deep financial reporting, multi-branch support, and upcoming AI fashion recommendations.',
+    description: 'All Pro capabilities expanded with loyalty point systems, deep financial reporting, multi-branch support, and upcoming AI fashion recommendations.',
     highlights: [
       'All Business Pro Features Included',
-      'Automated GST Billing & Tax Invoices',
       'Customer Loyalty Points & Festival Club',
       'Executive Analytics & Future AI Integrations'
     ],
@@ -114,7 +111,6 @@ const PACKAGES: PackageTier[] = [
       'Order Status & Fulfillment Queue': true,
       'Coupons & Festival Discount Codes': true,
       'VIP Loyalty Rewards': true,
-      'GST Invoice Generator': true,
       'Advanced Sales Analytics & AI Insights': true,
     },
     ctaText: 'Inquire for Enterprise'
@@ -135,7 +131,6 @@ const COMPARISON_ROWS = [
   'Order Status & Fulfillment Queue',
   'Coupons & Festival Discount Codes',
   'VIP Loyalty Rewards',
-  'GST Invoice Generator',
   'Advanced Sales Analytics & AI Insights',
 ];
 

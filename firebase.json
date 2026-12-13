@@ -1,0 +1,21 @@
+{
+  "functions": {
+    "source": "server",
+    "codebase": "rupesh-backend",
+    "runtime": "nodejs22",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".env*",
+      ".secret*",
+      "*.log",
+      "*.pem",
+      "*.key",
+      "*service-account*.json",
+      "*firebase-adminsdk*.json"
+    ],
+    "predeploy": [
+      "npm --prefix \"$PROJECT_DIR\" run build:functions"
+    ]
+  }
+}

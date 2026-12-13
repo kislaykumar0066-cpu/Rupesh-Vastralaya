@@ -4,14 +4,14 @@ import {
   Order, 
   Customer, 
   CartItem, 
+  MerchantProductEdit,
   OrderStatus, 
   ProductCategory, 
   UserRole,
   StoreSettings,
   DEFAULT_STORE_SETTINGS
 } from '../types';
-import { INITIAL_PRODUCTS } from '../data/mockData';
-import { AuthSession, authApi } from '../lib/supabase';
+import { ApiError, AuthSession, authApi, completeCheckoutAttempt } from '../lib/auth';
 
 export type MainView = 'storefront' | 'shop' | 'dashboard' | 'packages';
 export type DashboardTab = 'overview' | 'products' | 'orders' | 'inventory' | 'customers' | 'reports' | 'settings';
@@ -36,6 +36,8 @@ interface ShopContextType {
   authRole: UserRole;
   authStatus: 'loading' | 'anonymous' | 'authenticated';
   authEmail: string | null;
+  merchantWorkspace: string | null;
+  merchantDataState: 'loading' | 'ready' | 'error';
   currentCustomer: Customer | null;
   isLoginModalOpen: boolean;
   loginModalInitialTab: 'customer' | 'admin';
@@ -63,10 +65,10 @@ interface ShopContextType {
   products: Product[];
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
-  addProduct: (product: Omit<Product, 'id'>) => void;
-  updateProduct: (id: string, updates: Partial<Product>) => void;
-  deleteProduct: (id: string) => void;
-  updateStock: (id: string, newStock: number) => void;
+  addProduct: (product: Omit<Product, 'id'>) => Promise<boolean>;
+  updateProduct: (id: string, updates: MerchantProductEdit) => Promise<boolean>;
+  deleteProduct: (id: string) => Promise<boolean>;
+  updateStock: (id: string, delta: -1 | 1) => Promise<boolean>;
 
   // Cart
   cart: CartItem[];
@@ -87,10 +89,10 @@ interface ShopContextType {
   placeOrder: (orderInfo: {
     customerName: string;
     customerPhone: string;
-    customerEmail: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
     paymentMethod: string;
     couponCode?: string;
+    expectedTotalPaise: number;
   }) => Promise<Order>;
 
   // Invoice / Bill Modal
@@ -100,7 +102,8 @@ interface ShopContextType {
   // Orders
   orders: Order[];
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  refreshOrdersFromSupabase: () => Promise<void>;
+  refreshOrdersFromFirestore: () => Promise<void>;
+  retryOrderSheets: (orderId: string) => Promise<void>;
 
   // Customers
   customers: Customer[];
@@ -113,7 +116,7 @@ interface ShopContextType {
 
   // Store Settings & Dynamic Contact / GSTIN
   storeSettings: StoreSettings;
-  updateStoreSettings: (updates: Partial<StoreSettings>) => void;
+  updateStoreSettings: (updates: Partial<StoreSettings>) => Promise<boolean>;
 
   // Admin Profile & Settings Modal
   isAdminSettingsModalOpen: boolean;
@@ -127,17 +130,22 @@ interface ShopContextType {
 
 const ShopContext = createContext<ShopContextType | undefined>(undefined);
 
-export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: boolean }> = ({ children, merchantOnly = false }) => {
   const [authRole, setAuthRole] = useState<UserRole>(null);
   const [authStatus, setAuthStatus] = useState<'loading' | 'anonymous' | 'authenticated'>('loading');
   const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [merchantWorkspace, setMerchantWorkspace] = useState<string | null>(null);
+  const [merchantDataState, setMerchantDataState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [merchantProducts, setMerchantProducts] = useState<Product[]>([]);
+  const [merchantSettings, setMerchantSettings] = useState<Partial<StoreSettings>>({});
   const [currentCustomer, setCurrentCustomer] = useState<Customer | null>(null);
   const [pendingAuthAction, setPendingAuthAction] = useState<'checkout' | 'account' | null>(() => {
+    if (merchantOnly) return null;
     try { return sessionStorage.getItem('rv_pending_auth_action') as 'checkout' | 'account' | null; } catch { return null; }
   });
 
   // Store settings persisted in localStorage
-  const [storeSettings, setStoreSettingsState] = useState<StoreSettings>(() => {
+  const [publicStoreSettings] = useState<StoreSettings>(() => {
     try {
       const saved = localStorage.getItem('rv_store_settings');
       if (saved) {
@@ -147,13 +155,16 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return DEFAULT_STORE_SETTINGS;
   });
 
-  const updateStoreSettings = (updates: Partial<StoreSettings>) => {
-    setStoreSettingsState((prev) => {
-      const next = { ...prev, ...updates };
-      localStorage.setItem('rv_store_settings', JSON.stringify(next));
-      return next;
-    });
-    showToast('Store settings & GSTIN updated successfully across all invoices and pages!', 'success');
+  const updateStoreSettings = async (updates: Partial<StoreSettings>) => {
+    try {
+      const { settings } = await authApi.saveMerchantSettings(updates);
+      setMerchantSettings(settings);
+      showToast('Store settings saved.', 'success');
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Store settings could not be saved.', 'warning');
+      return false;
+    }
   };
 
   const [isAdminSettingsModalOpen, setIsAdminSettingsModalOpen] = useState<boolean>(false);
@@ -181,6 +192,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const completeAuth = (session: AuthSession, resumePending = true) => {
+    setMerchantWorkspace(session.workspace ?? null);
     setAuthRole(session.role);
     setAuthEmail(session.user.email);
     setCurrentCustomer(mapSessionCustomer(session));
@@ -198,19 +210,24 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     try {
       await authApi.logout();
-      showToast('Signed out and server sessions invalidated.', 'info');
-    } catch (error) {
-      showToast(error instanceof Error ? `Sign out failed: ${error.message}` : 'Sign out failed.', 'warning');
-    } finally {
+      showToast('Signed out and server session invalidated.', 'info');
       setAuthRole(null);
       setAuthEmail(null);
       setCurrentCustomer(null);
+      setMerchantWorkspace(null);
+      setMerchantProducts([]);
+      setMerchantSettings({});
+      setMerchantDataState('loading');
+      setActiveInvoiceOrder(null);
+      setIsAdminSettingsModalOpen(false);
       setAuthStatus('anonymous');
       setOrders([]);
       setCustomers([]);
-      setIsAccountOpenState(false);
-      setIsCheckoutOpenState(false);
+      setIsAccountOpen(false);
+      setIsCheckoutOpen(false);
       if (currentView === 'dashboard' || currentView === 'packages') setCurrentViewState('storefront');
+    } catch (error) {
+      showToast(error instanceof Error ? 'Sign out failed. The server session was not cleared.' : 'Sign out failed.', 'warning');
     }
   };
 
@@ -246,13 +263,20 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setOrders(account.orders);
           }
         } else if (authRole === 'admin') {
-          const [orderResult, customerResult] = await Promise.all([authApi.orders(), authApi.customers()]);
+          setMerchantDataState('loading');
+          const [orderResult, customerResult, workspace] = await Promise.all([
+            authApi.orders(), authApi.customers(), authApi.merchantWorkspace(),
+          ]);
           if (active) {
             setOrders(orderResult.orders);
             setCustomers(customerResult.customers);
+            setMerchantProducts(workspace.products);
+            setMerchantSettings(workspace.settings);
+            setMerchantDataState('ready');
           }
         }
       } catch (error) {
+        if (active && authRole === 'admin') setMerchantDataState('error');
         if (active) showToast(error instanceof Error ? error.message : 'Account data could not be loaded.', 'warning');
       }
     };
@@ -289,6 +313,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Views & Navigation
   const [currentView, setCurrentViewState] = useState<MainView>('storefront');
+  const inMerchantView = merchantOnly || currentView === 'dashboard';
+  const storeSettings = inMerchantView
+    ? { ...(merchantWorkspace === 'rupesh-vastralaya' ? DEFAULT_STORE_SETTINGS : {
+      storeName: 'Your store', email: '', mobile: '', gstNumber: '', address: '', city: '', state: '', pincode: '',
+    }), ...merchantSettings }
+    : publicStoreSettings;
   const [selectedCategory, setSelectedCategoryState] = useState<ProductCategory | 'All'>('All');
   const [activeNavFilter, setActiveNavFilter] = useState<CategoryNavFilter>('All');
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
@@ -342,7 +372,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [publicProducts, setPublicProducts] = useState<Product[]>([]);
+  const products = inMerchantView ? merchantProducts : publicProducts;
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -359,8 +390,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
 
-  // Supabase data is requested through authenticated same-origin API routes.
-  const refreshOrdersFromSupabase = async () => {
+  // Firestore data is requested through authenticated same-origin API routes.
+  const refreshOrdersFromFirestore = async () => {
     const result = await authApi.orders();
     setOrders(result.orders);
     if (authRole === 'admin') {
@@ -372,6 +403,21 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     try { localStorage.setItem('rv_cart_v1', JSON.stringify(cart)); } catch {}
   }, [cart]);
+
+  const refreshCatalog = async () => {
+    const { products: catalog } = await authApi.catalog();
+    const byId = new Map(catalog.map((product) => [product.id, product]));
+    setPublicProducts(catalog);
+    setCart((previous) => previous.map((item) => {
+      const updated = byId.get(item.product.id);
+      return updated ? { ...item, product: updated } : item;
+    }));
+  };
+
+  useEffect(() => {
+    if (merchantOnly || inMerchantView) return;
+    void refreshCatalog().catch(() => showToast('The catalog is temporarily unavailable. Refresh the page to retry.', 'warning'));
+  }, [merchantOnly, inMerchantView]);
 
   const [wishlist, setWishlist] = useState<string[]>(['prod-lw-1', 'prod-gw-1']);
   const [isAccountOpen, setIsAccountOpenState] = useState<boolean>(false);
@@ -399,7 +445,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Cart calculations
-  const cartTotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const cartTotal = cart.reduce((sum, item) => sum + Math.round(item.product.price * 100) * item.quantity, 0) / 100;
   const cartItemCount = cart.reduce((count, item) => count + item.quantity, 0);
 
   const addToCart = (product: Product, size: string, color: string, quantity = 1) => {
@@ -409,9 +455,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
 
       if (existingIndex > -1) {
-        const updated = [...prev];
-        updated[existingIndex].quantity += quantity;
-        return updated;
+        return prev.map((item, index) => index === existingIndex ? { ...item, quantity: item.quantity + quantity } : item);
       } else {
         return [
           ...prev,
@@ -462,43 +506,47 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Product CRUD
-  const addProduct = (newProdData: Omit<Product, 'id'>) => {
-    const newProduct: Product = {
-      ...newProdData,
-      id: `prod-${Date.now()}`,
-    };
-    setProducts((prev) => [newProduct, ...prev]);
-    showToast(`New item "${newProduct.name}" added to catalogue!`, 'success');
+  const addProduct = async (newProduct: Omit<Product, 'id'>) => {
+    try {
+      const { product } = await authApi.addMerchantProduct(newProduct);
+      setMerchantProducts((previous) => [product, ...previous]);
+      showToast(`"${product.name}" added to inventory.`, 'success');
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Product could not be added.', 'warning');
+      return false;
+    }
   };
 
-  const updateProduct = (id: string, updates: Partial<Product>) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
-    );
-    showToast('Product details updated successfully', 'success');
+  const updateProduct = async (id: string, updates: MerchantProductEdit | { stockDelta: -1 | 1 }) => {
+    try {
+      const { product } = await authApi.updateMerchantProduct(id, updates);
+      setMerchantProducts((previous) => previous.map((item) => item.id === id ? product : item));
+      showToast('Inventory saved.', 'success');
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const workspace = await authApi.merchantWorkspace().catch(() => null);
+        if (workspace) setMerchantProducts(workspace.products);
+      }
+      showToast(error instanceof Error ? error.message : 'Product could not be updated.', 'warning');
+      return false;
+    }
   };
 
-  const deleteProduct = (id: string) => {
-    const prod = products.find((p) => p.id === id);
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-    showToast(`"${prod?.name || 'Product'}" has been deleted`, 'warning');
+  const deleteProduct = async (id: string) => {
+    try {
+      await authApi.archiveMerchantProduct(id);
+      setMerchantProducts((previous) => previous.filter((item) => item.id !== id));
+      showToast('Product archived.', 'success');
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Product could not be archived.', 'warning');
+      return false;
+    }
   };
 
-  const updateStock = (id: string, newStock: number) => {
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === id) {
-          return {
-            ...p,
-            stockCount: Math.max(0, newStock),
-            inStock: newStock > 0,
-          };
-        }
-        return p;
-      })
-    );
-    showToast('Stock quantity updated in inventory', 'info');
-  };
+  const updateStock = (id: string, delta: -1 | 1) => updateProduct(id, { stockDelta: delta });
 
   // Orders
   const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
@@ -511,37 +559,46 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const retryOrderSheets = async (id: string) => {
+    try {
+      const { order } = await authApi.retryOrderSheets(id);
+      setOrders((previous) => previous.map((entry) => entry.id === id ? order : entry));
+      const synced = order.sheetsStatus === 'synced';
+      showToast(synced ? 'Order exported to Google Sheets.' : 'Sheets export is pending. Try again shortly.', synced ? 'success' : 'warning');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Sheets export could not be retried.', 'warning');
+    }
+  };
+
   const placeOrder = async (orderInfo: {
     customerName: string;
     customerPhone: string;
-    customerEmail: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
     paymentMethod: string;
     couponCode?: string;
+    expectedTotalPaise: number;
   }): Promise<Order> => {
     if (authStatus !== 'authenticated' || authRole !== 'customer') throw new Error('Sign in as a customer before placing an order.');
     const result = await authApi.placeOrder({
-      customerName: orderInfo.customerName,
-      customerPhone: orderInfo.customerPhone,
-      address: orderInfo.address,
+      ...orderInfo,
       items: cart.map((item) => ({
         productId: item.product.id,
-        productName: item.product.name,
-        price: item.product.price,
         quantity: item.quantity,
-        selectedSize: item.selectedSize,
-        selectedColor: item.selectedColor,
-        image: item.product.images[0],
+        selectedSize: item.product.sizes.length ? item.selectedSize : '',
+        selectedColor: item.product.colors.length ? item.selectedColor : '',
       })),
-      paymentMethod: orderInfo.paymentMethod,
-      couponCode: orderInfo.couponCode,
+    }).catch(async (error) => {
+      if (error instanceof ApiError && error.status === 409) await refreshCatalog().catch(() => {});
+      throw error;
     });
     const newOrder = result.order;
-    setOrders((previous) => [newOrder, ...previous]);
-    cart.forEach((item) => updateStock(item.product.id, Math.max(0, item.product.stockCount - item.quantity)));
+    setOrders((previous) => [newOrder, ...previous.filter((order) => order.id !== newOrder.id)]);
     clearCart();
+    try { localStorage.removeItem('rv_cart_v1'); } catch {}
+    completeCheckoutAttempt();
+    void refreshCatalog().catch(() => {});
     setPlacedOrderSuccess(newOrder);
-    setIsCheckoutOpenState(false);
+    setIsCheckoutOpen(false);
     showToast(`Order #${newOrder.orderNumber} saved${result.sheetSynced ? ' and synced to Google Sheets' : ''}.`, 'success');
     return newOrder;
   };
@@ -557,6 +614,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authRole,
         authStatus,
         authEmail,
+        merchantWorkspace,
+        merchantDataState,
         currentCustomer,
         isLoginModalOpen,
         loginModalInitialTab,
@@ -602,7 +661,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         placeOrder,
         orders,
         updateOrderStatus,
-        refreshOrdersFromSupabase,
+        refreshOrdersFromFirestore,
+        retryOrderSheets,
         customers,
         wishlist,
         toggleWishlist,

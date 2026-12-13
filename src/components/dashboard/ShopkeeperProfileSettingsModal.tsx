@@ -16,7 +16,7 @@ import {
 import { useShop } from '../../context/ShopContext';
 import { BusinessPackages } from '../packages/BusinessPackages';
 
-export const ShopkeeperProfileSettingsModal: React.FC = () => {
+export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }> = ({ merchantOnly = false }) => {
   const { 
     isAdminSettingsModalOpen, 
     setIsAdminSettingsModalOpen, 
@@ -27,6 +27,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
   } = useShop();
 
   const [activeTab, setActiveTab] = useState<'store' | 'packages'>('store');
+  const [isSaving, setIsSaving] = useState(false);
 
   // Store & Contact Settings Form State
   const [storeForm, setStoreForm] = useState({
@@ -53,8 +54,9 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
 
   if (!isAdminSettingsModalOpen) return null;
 
-  const handleSaveStoreSettings = (e: React.FormEvent) => {
+  const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const cleanMobile = storeForm.mobile.replace(/\D/g, '').slice(-10);
     if (cleanMobile.length !== 10) {
       showToast('Please enter a valid 10-digit mobile number', 'warning');
@@ -65,7 +67,8 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
       return;
     }
 
-    updateStoreSettings({
+    setIsSaving(true);
+    const saved = await updateStoreSettings({
       storeName: storeForm.storeName.trim(),
       email: storeForm.email.trim(),
       mobile: cleanMobile,
@@ -75,7 +78,8 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
       pincode: storeForm.pincode.trim(),
     });
 
-    setIsAdminSettingsModalOpen(false);
+    setIsSaving(false);
+    if (saved) setIsAdminSettingsModalOpen(false);
   };
 
   return (
@@ -132,6 +136,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
 
           <button
             type="button"
+            hidden={merchantOnly}
             onClick={() => setActiveTab('packages')}
             className={`py-3 px-3.5 border-b-2 flex items-center gap-1.5 transition-colors shrink-0 ${
               activeTab === 'packages'
@@ -152,7 +157,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
               <div className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-brand-900 text-xs flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <p>
-                  <strong>Instant Live Sync:</strong> Updating your Mobile Number and GSTIN will automatically update all generated customer purchase invoices, website header, footer, and admin login verification.
+                  Store details appear on order summaries in this merchant workspace.
                 </p>
               </div>
 
@@ -204,7 +209,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
                       <Phone className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
                     </div>
                     <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Appears on customer invoices and website top helpline
+                      Appears in the store contact details
                     </span>
                   </div>
                 </div>
@@ -226,7 +231,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
                     <FileText className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   </div>
                   <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    Printed at the top of all customer tax invoices and bills of supply
+                    Saved for your store records
                   </span>
                 </div>
 
@@ -272,6 +277,7 @@ export const ShopkeeperProfileSettingsModal: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={isSaving}
                   className="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold flex items-center gap-1.5 shadow transition-transform active:scale-95"
                 >
                   <Check className="w-4 h-4 text-gold-300" />

@@ -27,6 +27,8 @@ export interface Product {
   tags?: string[];
 }
 
+export type MerchantProductEdit = Partial<Product> & { expectedStockCount?: number };
+
 export interface CartItem {
   id: string;
   product: Product;
@@ -76,6 +78,17 @@ export interface Order {
   paymentStatus: 'Paid' | 'Cash on Delivery' | 'Pending';
   orderStatus: OrderStatus;
   deliveryDateEstimated: string;
+  sheetsStatus?: 'disabled' | 'pending' | 'sending' | 'failed' | 'synced';
+  receipt?: {
+    number: string;
+    issuedAt: string;
+    storeName: string;
+    storeAddress: string;
+    subtotalPaise: number;
+    discountPaise: number;
+    totalPaise: number;
+    currency: 'INR';
+  };
 }
 
 export interface Customer {
@@ -94,7 +107,7 @@ export interface Customer {
   status: 'Active' | 'VIP' | 'New';
 }
 
-export type UserRole = 'customer' | 'admin' | null;
+export type UserRole = 'customer' | 'admin' | 'platform-admin' | null;
 
 export interface AuthState {
   role: UserRole;

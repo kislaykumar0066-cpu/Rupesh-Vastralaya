@@ -1,0 +1,307 @@
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import type { Customer, MerchantProductEdit, Order, OrderStatus, Product, StoreSettings } from '../types';
+import { auth, googleProvider } from './firebase';
+import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthSession {
+  authenticated: true;
+  user: AuthUser;
+  role: 'customer' | 'admin' | 'platform-admin';
+  workspace: string | null;
+  profile?: Customer | null;
+  orders?: Order[];
+  csrfToken: string;
+}
+
+export type MerchantLoginRole = 'platform-admin' | 'merchant';
+
+export interface OnboardedMerchant {
+  id: string;
+  name: string;
+  email: string;
+  status: 'active' | 'approved' | 'suspended';
+}
+
+let csrfToken: string | null = null;
+const CHECKOUT_KEY = 'rv_checkout_request';
+let checkoutKey: string | null = null;
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string) { super(message); }
+}
+
+function activeCheckoutKey() {
+  if (checkoutKey) return checkoutKey;
+  try { checkoutKey = sessionStorage.getItem(CHECKOUT_KEY); } catch {}
+  if (!checkoutKey || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(checkoutKey)) checkoutKey = crypto.randomUUID();
+  try { sessionStorage.setItem(CHECKOUT_KEY, checkoutKey); } catch {}
+  return checkoutKey;
+}
+
+export function completeCheckoutAttempt() {
+  checkoutKey = null;
+  try { sessionStorage.removeItem(CHECKOUT_KEY); } catch {}
+}
+
+const apiRequest = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (isMerchantPath(window.location.pathname)) headers.set('X-Rupesh-Portal', 'merchant');
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken && !headers.has('X-CSRF-Token')) {
+    headers.set('X-CSRF-Token', csrfToken);
+  }
+
+  const response = await fetch(path, {
+    ...options,
+    method,
+    headers,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401) csrfToken = null;
+    throw new ApiError(payload.error || 'The request could not be completed.', response.status, payload.code);
+  }
+  if (typeof payload.csrfToken === 'string') csrfToken = payload.csrfToken;
+  return payload as T;
+};
+
+const actionSettings = (flow: string) => {
+  const merchant = isMerchantPath(window.location.pathname);
+  const url = new URL(merchant ? MERCHANT_CALLBACK : '/auth/callback', window.location.origin);
+  url.searchParams.set('flow', flow);
+  try {
+    const resume = merchant ? null : sessionStorage.getItem('rv_pending_auth_action');
+    if (resume === 'checkout' || resume === 'account') url.searchParams.set('resume', resume);
+  } catch {}
+  return { url: url.toString(), handleCodeInApp: false };
+};
+
+const verificationMessage = 'Check your inbox or spam folder for the verification email, then sign in.';
+
+async function sendVerificationEmail(user: User) {
+  try {
+    await sendEmailVerification(user, actionSettings('verify-email'));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'auth/unauthorized-continue-uri') {
+      throw new Error('Firebase does not allow verification links from this address. Open the store at its authorized address and resend the email.');
+    }
+    throw error;
+  }
+}
+
+const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: MerchantLoginRole): Promise<AuthSession> => {
+  const user = auth.currentUser;
+  if (!user || !user.email) throw new Error('Firebase did not return a signed-in user.');
+  if (!user.emailVerified) throw new Error(portalRole ? 'Sign in with a verified Google account.' :
+    'Verify your email before signing in. If the email did not arrive, select Resend verification email.');
+  const idToken = await user.getIdToken(true);
+  const session = await apiRequest<AuthSession>('/api/auth/firebase-session', {
+    method: 'POST',
+    body: JSON.stringify({ idToken, refreshToken: user.refreshToken, portal: merchantOnly ? 'merchant' : undefined, portalRole }),
+  });
+  return session;
+};
+
+const finishFirebaseSignIn = async (signIn: () => Promise<unknown>, merchantOnly: boolean, portalRole?: MerchantLoginRole) => {
+  try {
+    await signIn();
+    return await exchangeCurrentUser(merchantOnly, portalRole);
+  } finally {
+    await signOut(auth).catch(() => {});
+  }
+};
+
+export const authApi = {
+  async getSession(): Promise<AuthSession | null> {
+    try {
+      return await apiRequest<AuthSession>('/api/auth/session');
+    } catch (error) {
+      csrfToken = null;
+      if (error instanceof Error && error.message === 'No active session.') return null;
+      throw error;
+    }
+  },
+
+  async register(name: string, email: string, password: string) {
+    try {
+      const credential = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      await updateProfile(credential.user, { displayName: name.trim() });
+      try {
+        await sendVerificationEmail(credential.user);
+        return { message: verificationMessage, verificationError: null };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'The email could not be sent.';
+        return { message: '', verificationError: 'Your account was created. ' + detail };
+      }
+    } finally {
+      await signOut(auth).catch(() => {});
+    }
+  },
+
+  async resendVerification(email: string, password: string) {
+    try {
+      const { user } = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      if (user.emailVerified) return { message: 'Your email is already verified. You can sign in.' };
+      await sendVerificationEmail(user);
+      return { message: verificationMessage };
+    } finally {
+      await signOut(auth).catch(() => {});
+    }
+  },
+
+  async login(email: string, password: string, merchantOnly = false) {
+    return finishFirebaseSignIn(async () => {
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+    }, merchantOnly);
+  },
+
+  async loginWithGoogle(merchantOnly = false) {
+    return finishFirebaseSignIn(async () => {
+      await signInWithPopup(auth, googleProvider);
+    }, merchantOnly);
+  },
+
+  loginToMerchantApp(role: MerchantLoginRole) {
+    return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, role);
+  },
+
+  async recoverPassword(email: string) {
+    try {
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase(), actionSettings('password-reset'));
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'auth/user-not-found') throw error;
+    }
+    return { message: 'If the account exists, Firebase will send password recovery instructions.' };
+  },
+
+  async logout() {
+    await apiRequest<{ ok: true }>('/api/auth/logout', { method: 'POST', body: '{}' });
+    csrfToken = null;
+    await signOut(auth).catch(() => {});
+  },
+
+  async updatePassword(password: string) {
+    await apiRequest<{ ok: true }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  async account() {
+    return apiRequest<{ profile: Customer | null; orders: Order[] }>('/api/account');
+  },
+
+  async saveProfile(profile: Partial<Customer>) {
+    return apiRequest<{ profile: Customer }>('/api/account/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(profile),
+    });
+  },
+
+  async orders() {
+    return apiRequest<{ orders: Order[] }>('/api/orders');
+  },
+
+  async customers() {
+    return apiRequest<{ customers: Customer[] }>('/api/admin/customers');
+  },
+
+  merchantWorkspace() {
+    return apiRequest<{ workspace: string; products: Product[]; settings: Partial<StoreSettings> }>('/api/merchant/workspace');
+  },
+
+  listOnboardedMerchants() {
+    return apiRequest<{ merchants: OnboardedMerchant[] }>('/api/platform/merchants');
+  },
+
+  onboardMerchant(merchant: { name: string; email: string }) {
+    return apiRequest<{ merchant: OnboardedMerchant }>('/api/platform/merchants', {
+      method: 'POST', body: JSON.stringify(merchant),
+    });
+  },
+
+  setMerchantSuspended(id: string, suspended: boolean) {
+    return apiRequest<{ merchant: OnboardedMerchant }>('/api/platform/merchants/' + encodeURIComponent(id) + '/access', {
+      method: 'PATCH', body: JSON.stringify({ suspended }),
+    });
+  },
+
+  addMerchantProduct(product: Omit<Product, 'id'>) {
+    return apiRequest<{ product: Product }>('/api/merchant/products', {
+      method: 'POST', body: JSON.stringify(product),
+    });
+  },
+
+  updateMerchantProduct(id: string, updates: MerchantProductEdit | { stockDelta: -1 | 1 }) {
+    return apiRequest<{ product: Product }>('/api/merchant/products/' + encodeURIComponent(id), {
+      method: 'PATCH', body: JSON.stringify(updates),
+    });
+  },
+
+  archiveMerchantProduct(id: string) {
+    return apiRequest<{ ok: true }>('/api/merchant/products/' + encodeURIComponent(id), { method: 'DELETE' });
+  },
+
+  saveMerchantSettings(updates: Partial<StoreSettings>) {
+    return apiRequest<{ settings: Partial<StoreSettings> }>('/api/merchant/settings', {
+      method: 'PATCH', body: JSON.stringify(updates),
+    });
+  },
+
+  async testSheets() {
+    return apiRequest<{ ok: boolean }>('/api/admin/sheets/test', { method: 'POST', body: '{}' });
+  },
+
+  async updateOrderStatus(id: string, status: OrderStatus) {
+    return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  catalog() {
+    return apiRequest<{ products: Product[] }>('/api/catalog');
+  },
+
+  retryOrderSheets(id: string) {
+    return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/sheets/retry', { method: 'POST' });
+  },
+
+  async placeOrder(order: {
+    customerName: string;
+    customerPhone: string;
+    address: { street: string; landmark: string; city: string; state: string; pincode: string };
+    items: Array<{ productId: string; quantity: number; selectedSize: string; selectedColor: string }>;
+    paymentMethod: string;
+    couponCode?: string;
+    expectedTotalPaise: number;
+  }) {
+    const key = activeCheckoutKey();
+    try {
+      return await apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders', {
+        method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(order),
+      });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'CHECKOUT_ALREADY_PLACED') throw error;
+      return apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders/checkout/' + encodeURIComponent(key));
+    }
+  },
+};

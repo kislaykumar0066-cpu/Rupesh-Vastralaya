@@ -10,15 +10,21 @@
     "build": "tsc && vite build",
     "build:html": "tsc && vite build && node scripts/generate-single-html.js && powershell -ExecutionPolicy Bypass -File scripts/create-zip.ps1",
     "preview": "vite preview",
-    "admin:role": "node scripts/set-admin-role.js"
+    "admin:role": "node scripts/set-admin-role.js",
+    "migrate:firestore": "node scripts/migrate-supabase-to-firestore.js",
+    "build:functions": "tsc && vite build --outDir server/dist",
+    "test": "node --test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "helmet": "^8.3.0",
     "lucide-react": "^1.16.0",
+    "mongodb": "^7.10.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -31,5 +37,10 @@
     "tailwindcss": "^3.4.13",
     "typescript": "^5.5.3",
     "vite": "^5.4.2"
+  },
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "1.14.7"
+    }
   }
 }

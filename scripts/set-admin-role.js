@@ -1,47 +1,49 @@
 import 'dotenv/config';
-import { createClient } from '@supabase/supabase-js';
+import { createFirebaseAdmin } from '../server/firebaseAdmin.js';
+import { isWorkspaceId, PRIMARY_WORKSPACE } from '../server/merchantWorkspace.js';
 
-const [userId, action] = process.argv.slice(2);
-const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!process.env.SUPABASE_URL || !serviceKey) {
-  console.error('Set SUPABASE_URL and the server-only SUPABASE_SECRET_KEY before running this command.');
+const { closeFirestore, firestore, firebaseAuth } = createFirebaseAdmin();
+
+const [uid, action, requestedWorkspace] = process.argv.slice(2);
+if (!isWorkspaceId(uid) || !['grant', 'revoke'].includes(action) ||
+    (requestedWorkspace !== undefined && (action !== 'grant' || !isWorkspaceId(requestedWorkspace)))) {
+  console.error('Usage: npm run admin:role -- <verified-firebase-uid> <grant|revoke> [workspace-id]');
   process.exit(1);
 }
-if (!userId || !['grant', 'revoke'].includes(action)) {
-  console.error('Usage: npm run admin:role -- <verified-auth-user-uuid> <grant|revoke>');
-  process.exit(1);
+
+async function updateAdminRole() {
+  const adminRef = firestore.collection('admin_users').doc(uid);
+  if (action === 'grant') {
+    const user = await firebaseAuth.getUser(uid);
+    if (!user.emailVerified || !user.email || user.disabled) {
+      console.error('The Firebase account must be enabled and email-verified before granting admin access.');
+      process.exit(1);
+    }
+    const previous = (await adminRef.get()).data();
+    const workspace = requestedWorkspace ?? (previous?.role === 'admin' ? previous.workspace_id ?? PRIMARY_WORKSPACE : uid);
+    await adminRef.set({
+      uid,
+      email: user.email.toLowerCase(),
+      role: 'admin',
+      workspace_id: workspace,
+      granted_by: process.env.ADMIN_PROVISIONED_BY || 'operator',
+      granted_at: new Date().toISOString(),
+    }, { merge: true });
+    console.log('Admin access granted for workspace ' + workspace + '.');
+  } else {
+    await adminRef.delete();
+    const sessions = await firestore.collection('auth_sessions').where('uid', '==', uid).get();
+    for (let offset = 0; offset < sessions.docs.length; offset += 400) {
+      const batch = firestore.batch();
+      sessions.docs.slice(offset, offset + 400).forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    console.log('Admin access revoked and ' + sessions.size + ' server session(s) invalidated.');
+  }
 }
 
-const projectUrl = process.env.SUPABASE_URL.replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
-const client = createClient(projectUrl, serviceKey, {
-  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-});
-
-if (action === 'grant') {
-  const { data, error } = await client.auth.admin.getUserById(userId);
-  if (error || !data.user) {
-    console.error('No Supabase Auth user exists for that UUID.');
-    process.exit(1);
-  }
-  if (!data.user.email_confirmed_at) {
-    console.error('Verify the account email before granting admin access.');
-    process.exit(1);
-  }
-  const { error: grantError } = await client.from('admin_users').upsert({
-    user_id: data.user.id,
-    granted_by: process.env.ADMIN_PROVISIONED_BY || 'operator',
-  });
-  if (grantError) {
-    console.error(`Could not grant admin role: ${grantError.message}`);
-    process.exit(1);
-  }
-  console.log(`Admin access granted to verified account ${data.user.email}.`);
-} else {
-  const { error } = await client.from('admin_users').delete().eq('user_id', userId);
-  if (error) {
-    console.error(`Could not revoke admin role: ${error.message}`);
-    process.exit(1);
-  }
-  await client.from('auth_sessions').delete().eq('user_id', userId);
-  console.log(`Admin access revoked for ${userId}; their server sessions were invalidated.`);
+try {
+  await updateAdminRole();
+} finally {
+  await closeFirestore();
 }

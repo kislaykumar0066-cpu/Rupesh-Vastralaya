@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { Product, ProductCategory, OrderStatus, ShopkeeperSubscription } from '../../types';
-import { authApi } from '../../lib/supabase';
+import { authApi } from '../../lib/auth';
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -124,7 +124,7 @@ const generateProStudioImage = (sourceDataUrl: string): Promise<string> => {
   });
 };
 
-export const ShopkeeperDashboard: React.FC = () => {
+export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merchantOnly = false }) => {
   const { 
     products, 
     orders, 
@@ -134,12 +134,14 @@ export const ShopkeeperDashboard: React.FC = () => {
     deleteProduct, 
     updateStock, 
     updateOrderStatus,
+    retryOrderSheets,
+    merchantWorkspace,
     activeDashboardTab,
     setActiveDashboardTab,
     setCurrentView,
     setActiveInvoiceOrder,
     showToast,
-    refreshOrdersFromSupabase,
+    refreshOrdersFromFirestore,
     storeSettings,
     authEmail,
     updateStoreSettings,
@@ -147,6 +149,15 @@ export const ShopkeeperDashboard: React.FC = () => {
   } = useShop();
 
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [stockSavingId, setStockSavingId] = useState<string | null>(null);
+
+  const adjustStock = async (id: string, delta: -1 | 1) => {
+    if (stockSavingId) return;
+    setStockSavingId(id);
+    try { await updateStock(id, delta); }
+    finally { setStockSavingId(null); }
+  };
 
   // Download all orders as CSV formatted for Excel
   const handleDownloadOrdersCSV = () => {
@@ -222,10 +233,7 @@ export const ShopkeeperDashboard: React.FC = () => {
   // --------------------------------------------------------------------------
   // Shopkeeper Subscription & Live Countdown Management (localStorage linked)
   // --------------------------------------------------------------------------
-  const DEFAULT_EMAIL = 'rupesh.vastralaya@gmail.com';
-  const [shopkeeperEmail, setShopkeeperEmail] = useState<string>(() => {
-    return localStorage.getItem('rv_active_shopkeeper_email') || DEFAULT_EMAIL;
-  });
+  const shopkeeperEmail = authEmail || '';
 
   const getSubStorageKey = (email: string) => `rv_shopkeeper_sub_${email.toLowerCase().trim()}`;
 
@@ -255,8 +263,6 @@ export const ShopkeeperDashboard: React.FC = () => {
     loadSubscription(shopkeeperEmail)
   );
 
-  const [isSwitchingEmail, setIsSwitchingEmail] = useState(false);
-  const [emailInput, setEmailInput] = useState(shopkeeperEmail);
   const [isPayingAnnual, setIsPayingAnnual] = useState(false);
   const [isRenewalModalOpen, setIsRenewalModalOpen] = useState(false);
 
@@ -298,20 +304,7 @@ export const ShopkeeperDashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [subscription]);
 
-  const isTrialExpired = subscription.isExpiredDemo || (!subscription.isAnnualActive && countdown.totalSecondsRemaining <= 0);
-
-  // Switch Registered Email
-  const handleSaveEmail = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!emailInput.trim()) return;
-    const cleanEmail = emailInput.trim().toLowerCase();
-    setShopkeeperEmail(cleanEmail);
-    localStorage.setItem('rv_active_shopkeeper_email', cleanEmail);
-    const sub = loadSubscription(cleanEmail);
-    setSubscription(sub);
-    setIsSwitchingEmail(false);
-    showToast(`Loaded subscription profile for ${cleanEmail}`, 'info');
-  };
+  const isTrialExpired = !merchantOnly && (subscription.isExpiredDemo || (!subscription.isAnnualActive && countdown.totalSecondsRemaining <= 0));
 
   // Demo: Simulate Trial Expiry
   const handleSimulateExpiry = () => {
@@ -371,7 +364,7 @@ export const ShopkeeperDashboard: React.FC = () => {
   
   // Modals
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
 
   // Add Product Image Upload & AI Studio Enhancement State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -448,12 +441,29 @@ export const ShopkeeperDashboard: React.FC = () => {
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const result = event.target?.result as string;
-      if (result) {
-        setRawUploadedImage(result);
-        setPreviewImage(result);
-      }
+      if (typeof event.target?.result !== 'string') return;
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, 800 / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext('2d', { alpha: false });
+        if (!context) {
+          setImageUploadError('This browser could not prepare the image.');
+          return;
+        }
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        setRawUploadedImage(compressed);
+        setPreviewImage(compressed);
+      };
+      image.onerror = () => setImageUploadError('Choose an image your browser can open, such as JPG, PNG or WebP.');
+      image.src = event.target.result;
     };
+    reader.onerror = () => setImageUploadError('The image could not be read.');
     reader.readAsDataURL(file);
   };
 
@@ -506,8 +516,9 @@ export const ShopkeeperDashboard: React.FC = () => {
   };
 
   // Handle Add Product Submit
-  const handleAddProductSubmit = (e: React.FormEvent) => {
+  const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingProduct) return;
     if (!previewImage) {
       setImageUploadError('Please upload a garment image from your gallery or device.');
       return;
@@ -516,7 +527,8 @@ export const ShopkeeperDashboard: React.FC = () => {
     const sizesArray = newProductForm.sizes.split(',').map((s) => s.trim()).filter(Boolean);
     const discount = Math.round(((newProductForm.originalPrice - newProductForm.price) / newProductForm.originalPrice) * 100);
 
-    addProduct({
+    setIsSavingProduct(true);
+    const saved = await addProduct({
       name: newProductForm.name,
       category: newProductForm.category,
       subcategory: newProductForm.subcategory,
@@ -530,8 +542,8 @@ export const ShopkeeperDashboard: React.FC = () => {
       stockCount: Number(newProductForm.stockCount),
       sizes: sizesArray.length ? sizesArray : ['Free Size'],
       colors: [{ name: newProductForm.colorName, hex: newProductForm.colorHex }],
-      description: newProductForm.description || `Premium quality ${newProductForm.category} garment from Rupesh Vastralaya, Shubhai Chowk.`,
-      features: ['100% Genuine Fabric', 'Rupesh Vastralaya Quality Assured', 'Shubhai Chowk Store Warranty'],
+      description: newProductForm.description,
+      features: [],
       fabric: newProductForm.fabric,
       occasion: newProductForm.occasion,
       careInstructions: newProductForm.careInstructions,
@@ -540,34 +552,40 @@ export const ShopkeeperDashboard: React.FC = () => {
       tags: isAiEnhanced ? ['New Stock', 'Pro Studio', newProductForm.category] : ['New Stock', newProductForm.category]
     });
 
+    setIsSavingProduct(false);
+    if (!saved) return;
     setIsAddProductOpen(false);
     resetAddProductModal();
   };
 
   // Handle Edit Product Submit
-  const handleEditProductSubmit = (e: React.FormEvent) => {
+  const handleEditProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProduct) return;
+    if (!editingProduct || isSavingProduct) return;
 
     const price = Number(editingProduct.price);
     const originalPrice = Number(editingProduct.originalPrice);
     const discount = originalPrice > 0 ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
 
-    updateProduct(editingProduct.id, {
+    setIsSavingProduct(true);
+    const saved = await updateProduct(editingProduct.id, {
       name: editingProduct.name,
       category: editingProduct.category,
       subcategory: editingProduct.subcategory,
       price,
       originalPrice,
       discountPercent: discount > 0 ? discount : 0,
-      stockCount: Number(editingProduct.stockCount),
-      inStock: Number(editingProduct.stockCount) > 0,
+      ...(editingProduct.stockCount !== editingProduct.expectedStockCount && {
+        stockCount: editingProduct.stockCount,
+        expectedStockCount: editingProduct.expectedStockCount,
+      }),
       fabric: editingProduct.fabric,
       occasion: editingProduct.occasion,
       description: editingProduct.description,
     });
 
-    setEditingProduct(null);
+    setIsSavingProduct(false);
+    if (saved) setEditingProduct(null);
   };
 
   return (
@@ -582,20 +600,10 @@ export const ShopkeeperDashboard: React.FC = () => {
                 <LayoutDashboard className="w-3.5 h-3.5 text-amber-400" />
                 Store Admin Portal
               </span>
-              <span className="text-xs text-slate-400">Shubhai Chowk, Hajipur</span>
-              <span className="text-slate-600 hidden sm:inline">&bull;</span>
-              <button
-                onClick={() => setIsSwitchingEmail(true)}
-                className="inline-flex items-center gap-1 text-[11px] text-brand-300 hover:text-white bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700 hover:border-slate-600 transition-colors"
-                title="Switch login email or merchant account"
-              >
-                <Mail className="w-3 h-3 text-gold-400" />
-                <span>{subscription.email}</span>
-                <span className="text-[10px] text-slate-400 underline ml-0.5">(Switch)</span>
-              </button>
+              {storeSettings.city && <span className="text-xs text-slate-400">{storeSettings.city}</span>}
             </div>
             <h1 className="text-xl sm:text-3xl font-black tracking-tight text-white">
-              Rupesh Vastralaya Management System
+              {storeSettings.storeName}
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
               Manage inventory, live customer orders, catalogue items, and daily store sales statistics.
@@ -641,21 +649,21 @@ export const ShopkeeperDashboard: React.FC = () => {
               <span>Add Garment</span>
             </button>
 
-            <button
+            {!merchantOnly && <button
               onClick={() => setCurrentView('storefront')}
               className="bg-white/10 hover:bg-white/20 text-white font-semibold px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition-colors"
             >
               <Eye className="w-4 h-4 text-gold-300" />
               <span className="hidden sm:inline">View Live Storefront</span>
               <span className="sm:hidden">Storefront</span>
-            </button>
+            </button>}
           </div>
         </div>
 
         {/* ======================================================== */}
         {/* SUBSCRIPTION STATUS & LIVE COUNTDOWN TOP BANNER */}
         {/* ======================================================== */}
-        {subscription.isAnnualActive ? (
+        {!merchantOnly && (subscription.isAnnualActive ? (
           <div className="mb-6 bg-gradient-to-r from-emerald-950 via-slate-900 to-brand-950 border border-emerald-500/40 rounded-2xl p-4 sm:p-5 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center shrink-0 shadow-sm">
@@ -674,7 +682,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Registered: <strong className="text-white">{subscription.email}</strong> &bull; Zero commission, GST billing, and AI catalog enhancer unlocked.
+                  Registered: <strong className="text-white">{subscription.email}</strong> &bull; Zero commission, order summaries, and catalog tools unlocked.
                 </p>
               </div>
             </div>
@@ -752,7 +760,7 @@ export const ShopkeeperDashboard: React.FC = () => {
               )}
             </div>
           </div>
-        )}
+        ))}
 
         {isTrialExpired ? (
           /* ======================================================== */
@@ -865,7 +873,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                     <div>
                       <h4 className="font-bold text-slate-900 text-xs">Automated Customer Invoice Generator</h4>
                       <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                        1-click retail tax invoices, HSN apparel classification, GST breakdowns, and printable PDF receipts.
+                        Printable order summaries with product totals and delivery information.
                       </p>
                     </div>
                   </div>
@@ -1294,7 +1302,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => setEditingProduct(p)}
+                            onClick={() => setEditingProduct({ ...p, expectedStockCount: p.stockCount })}
                             className="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
                             title="Edit Product"
                           >
@@ -1383,7 +1391,8 @@ export const ShopkeeperDashboard: React.FC = () => {
                         <span className="text-[11px] text-slate-600 font-medium">Stock:</span>
                         <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-xs">
                           <button
-                            onClick={() => updateStock(p.id, Math.max(0, p.stockCount - 1))}
+                            disabled={stockSavingId !== null || p.stockCount === 0}
+                            onClick={() => adjustStock(p.id, -1)}
                             className="px-2.5 py-0.5 hover:bg-slate-100 text-slate-700 font-bold"
                           >
                             -
@@ -1392,7 +1401,8 @@ export const ShopkeeperDashboard: React.FC = () => {
                             {p.stockCount}
                           </span>
                           <button
-                            onClick={() => updateStock(p.id, p.stockCount + 1)}
+                            disabled={stockSavingId !== null}
+                            onClick={() => adjustStock(p.id, 1)}
                             className="px-2.5 py-0.5 hover:bg-slate-100 text-slate-700 font-bold"
                           >
                             +
@@ -1426,7 +1436,7 @@ export const ShopkeeperDashboard: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Customer Order Queue (Supabase Cloud Synced)</h3>
+                <h3 className="text-base font-bold text-slate-900">Customer Order Queue (Firestore Synced)</h3>
                 <p className="text-xs text-slate-500">Update fulfillment stage (Order Placed &rarr; Packed &rarr; Out for Delivery &rarr; Delivered) &amp; export data</p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1441,17 +1451,17 @@ export const ShopkeeperDashboard: React.FC = () => {
                   <span>Download Orders Sheet (.CSV)</span>
                 </button>
 
-                {/* Refresh Supabase Orders */}
+                {/* Refresh Firestore Orders */}
                 <button
                   type="button"
                   onClick={async () => {
                     setIsRefreshingOrders(true);
-                    await refreshOrdersFromSupabase();
+                    await refreshOrdersFromFirestore();
                     setTimeout(() => setIsRefreshingOrders(false), 500);
                   }}
                   disabled={isRefreshingOrders}
                   className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors"
-                  title="Sync latest orders from Supabase"
+                  title="Sync latest orders from Firestore"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingOrders ? 'animate-spin' : ''}`} />
                   <span>Sync</span>
@@ -1484,12 +1494,18 @@ export const ShopkeeperDashboard: React.FC = () => {
                       </p>
                     </div>
 
-                    {/* Order Status Controller Dropdown & Generate Bill */}
+                    {/* Order actions */}
+                    {['pending', 'failed', 'sending', 'disabled'].includes(o.sheetsStatus ?? '') && merchantWorkspace === 'rupesh-vastralaya' && (
+                      <button type="button" onClick={() => void retryOrderSheets(o.id)}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                        Retry Sheets export
+                      </button>
+                    )}
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         onClick={() => setActiveInvoiceOrder(o)}
                         className="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors"
-                        title="Generate and print customer invoice"
+                        title="View and print order summary"
                       >
                         <FileText className="w-3.5 h-3.5 text-brand-600" />
                         <span>Generate Bill</span>
@@ -1679,12 +1695,12 @@ export const ShopkeeperDashboard: React.FC = () => {
                     <span>Store Admin Settings &amp; Security</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Update merchant access credentials, verify store identity, and configure tax billing settings.
+                    Review merchant access and configure store billing details.
                   </p>
                 </div>
                 <span className="text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full flex items-center gap-1.5 w-fit">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Admin Session Active</span>
+                  <span>{merchantOnly ? 'Merchant session active' : 'Admin session active'}</span>
                 </span>
               </div>
 
@@ -1694,12 +1710,13 @@ export const ShopkeeperDashboard: React.FC = () => {
                   <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-100 text-brand-700"><KeyRound className="h-4 w-4" /></div>
                     <div>
-                      <h4 className="text-sm font-bold text-slate-900">Supabase account security</h4>
+                      <h4 className="text-sm font-bold text-slate-900">Firebase account security</h4>
                       <p className="text-[11px] text-slate-500">Merchant access is tied to the verified account {authEmail || ''}.</p>
                     </div>
                   </div>
-                  <p className="leading-relaxed text-slate-600">Passwords are managed by Supabase Auth. Use email recovery to change the password for this account.</p>
-                  <button
+                  <p className="leading-relaxed text-slate-600">{merchantOnly ? 'Sign-in uses the Google account your admin approved.' :
+                    'Passwords are managed by Firebase Auth. Use email recovery to change the password for this account.'}</p>
+                  {!merchantOnly && <button
                     type="button"
                     onClick={async () => {
                       if (!authEmail) return;
@@ -1711,7 +1728,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                       }
                     }}
                     className="rounded-xl bg-brand-900 px-4 py-2.5 font-bold text-gold-300 shadow-md hover:bg-slate-900"
-                  >Send password recovery email</button>
+                  >Send password recovery email</button>}
                 </div>
                 {/* 2. Registered Store Profile & Legal Information */}
                 <div className="lg:col-span-5 space-y-4">
@@ -1760,7 +1777,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                           {storeSettings.gstNumber}
                         </p>
                         <p className="text-[10px] text-gold-800 mt-1">
-                          Appears automatically on all customer e-invoices, tax bills &amp; packing slips.
+                          Stored with your merchant profile.
                         </p>
                       </div>
 
@@ -1780,7 +1797,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                       <span>Security Persistence</span>
                     </div>
                     <p className="text-[11px] text-emerald-800 leading-relaxed">
-                      Supabase Auth manages the password. Browser storage cannot grant merchant access.
+                      {merchantOnly ? 'The server verifies your approved Google account.' : 'Firebase Auth manages the password.'}
                     </p>
                   </div>
                 </div>
@@ -1794,7 +1811,7 @@ export const ShopkeeperDashboard: React.FC = () => {
         {/* ======================================================== */}
         {/* DEMO CONTROLS TOOLBAR (FOR CLIENT PRESENTATION) */}
         {/* ======================================================== */}
-        <div className="mt-8 bg-slate-900 text-slate-300 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        {!merchantOnly && <div className="mt-8 bg-slate-900 text-slate-300 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/30">
               <Sparkles className="w-4 h-4 text-amber-400" />
@@ -1845,80 +1862,10 @@ export const ShopkeeperDashboard: React.FC = () => {
               <RotateCcw className="w-3.5 h-3.5 text-gold-400" />
               <span>Reset 7-Day Trial</span>
             </button>
-
-            <button
-              onClick={() => setIsSwitchingEmail(true)}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Users className="w-3.5 h-3.5 text-brand-400" />
-              <span>Switch Merchant Email</span>
-            </button>
           </div>
-        </div>
+        </div>}
 
       </div>
-
-      {/* ======================================================== */}
-      {/* MODAL: SWITCH MERCHANT EMAIL / STORE LOGIN */}
-      {/* ======================================================== */}
-      {isSwitchingEmail && (
-        <div 
-          onClick={() => setIsSwitchingEmail(false)}
-          className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-        >
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 relative text-xs"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Mail className="w-4 h-4 text-brand-600" />
-                <span>Switch Merchant Account (localStorage)</span>
-              </h3>
-              <button
-                onClick={() => setIsSwitchingEmail(false)}
-                className="p-1 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-slate-500 mb-4 leading-relaxed">
-              Subscription data (trial countdown and annual license) is tracked per email ID in your browser's localStorage. Enter another email to test multi-account isolation.
-            </p>
-
-            <form onSubmit={handleSaveEmail} className="space-y-4">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Registered Shopkeeper Email ID</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. rupesh.vastralaya@gmail.com"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsSwitchingEmail(false)}
-                  className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow"
-                >
-                  Save &amp; Load Account
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* ======================================================== */}
       {/* MODAL: ANNUAL RENEWAL / UPGRADE DIALOG (MANUALLY TRIGGERED) */}
@@ -1971,7 +1918,7 @@ export const ShopkeeperDashboard: React.FC = () => {
               </div>
               <div className="flex items-center gap-2 text-slate-700 font-medium">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Automated Retail GST Customer Invoice Generator</span>
+                <span>Printable order summaries</span>
               </div>
               <div className="flex items-center gap-2 text-slate-700 font-medium">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -2342,6 +2289,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={isSavingProduct}
                   className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow"
                 >
                   Save to Catalogue
@@ -2448,6 +2396,7 @@ export const ShopkeeperDashboard: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={isSavingProduct}
                   className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow"
                 >
                   Save Changes

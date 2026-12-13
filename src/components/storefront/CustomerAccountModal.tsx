@@ -63,7 +63,7 @@ export const CustomerAccountModal: React.FC = () => {
     setActiveInvoiceOrder,
     currentCustomer,
     logout,
-    refreshOrdersFromSupabase,
+    refreshOrdersFromFirestore,
     showToast,
     setCurrentView
   } = useShop();
@@ -71,7 +71,7 @@ export const CustomerAccountModal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'orders' | 'profile' | 'addresses' | 'wishlist'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  if (!currentCustomer) return null;
+  if (!isAccountOpen || !currentCustomer) return null;
 
   const wishlistedProducts = products.filter((p) => wishlist.includes(p.id));
 
@@ -92,18 +92,21 @@ export const CustomerAccountModal: React.FC = () => {
     .map((w) => w[0].toUpperCase())
     .join('') || 'RV';
 
-  // The server returns only orders owned by the authenticated Supabase user.
+  // The server returns only orders owned by the authenticated Firebase user.
   const displayedOrders = orders;
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await refreshOrdersFromSupabase();
+    await refreshOrdersFromFirestore();
     setTimeout(() => setIsRefreshing(false), 500);
   };
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in">
-      <div 
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Customer account"
         className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200 relative flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
@@ -149,9 +152,10 @@ export const CustomerAccountModal: React.FC = () => {
               </button>
             )}
             <button
+              type="button"
               onClick={() => setIsAccountOpen(false)}
               className="p-1.5 rounded-full hover:bg-brand-800 text-white transition-colors cursor-pointer"
-              aria-label="Close"
+              aria-label="Close customer account"
             >
               <X className="w-5 h-5" />
             </button>
@@ -218,13 +222,13 @@ export const CustomerAccountModal: React.FC = () => {
                   <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                     <div>
                       <h3 className="text-sm font-bold text-slate-800">Garment Orders &amp; Live Tracking</h3>
-                      <p className="text-xs text-slate-500">Official retail tax invoices with GSTIN 10MXOPK2445Q1ZT</p>
+                      <p className="text-xs text-slate-500">Order history and printable summaries</p>
                     </div>
                     <button
                       onClick={handleRefresh}
                       disabled={isRefreshing}
                       className="px-2.5 py-1 text-xs font-semibold text-brand-600 hover:text-brand-800 flex items-center gap-1 hover:bg-brand-50 rounded-lg transition-colors cursor-pointer"
-                      title="Refresh order status from Supabase"
+                      title="Refresh order status from Firestore"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                       <span>Refresh Status</span>
@@ -280,7 +284,7 @@ export const CustomerAccountModal: React.FC = () => {
                                 <button
                                   onClick={() => setActiveInvoiceOrder(order)}
                                   className="px-2.5 py-1 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
-                                  title="Print or download retail invoice"
+                                  title="Print order summary"
                                 >
                                   <FileText className="w-3.5 h-3.5 text-gold-300" />
                                   <span>View E-Invoice</span>
@@ -444,7 +448,7 @@ export const CustomerAccountModal: React.FC = () => {
                 <div className="space-y-4">
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">Customer Identity Details</h3>
-                    <p className="text-xs text-slate-500">Synced with Supabase customer records</p>
+                    <p className="text-xs text-slate-500">Synced with Firestore customer records</p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

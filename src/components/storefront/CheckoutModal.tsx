@@ -19,7 +19,7 @@ import {
   Edit2
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { authApi } from '../../lib/supabase';
+import { authApi } from '../../lib/auth';
 
 export const CheckoutModal: React.FC = () => {
   const { 
@@ -33,7 +33,6 @@ export const CheckoutModal: React.FC = () => {
     setActiveInvoiceOrder,
     setCurrentView,
     currentCustomer,
-    authEmail,
     setIsAccountOpen,
     showToast
   } = useShop();
@@ -47,7 +46,6 @@ export const CheckoutModal: React.FC = () => {
     city: currentCustomer?.city || 'Hajipur',
     state: currentCustomer?.state || 'Bihar',
     pincode: currentCustomer?.pincode || '844102',
-    paymentMethod: 'Cash on Delivery (Pay when delivered)',
   });
 
   const [saveAddressOptIn, setSaveAddressOptIn] = useState(true);
@@ -81,7 +79,9 @@ export const CheckoutModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (formData.phone.length !== 10) {
+    if (isSubmittingOrder) return;
+
+    if (!/^[6-9]\d{9}$/.test(formData.phone)) {
       showToast('Please enter a valid 10-digit mobile number.', 'warning');
       return;
     }
@@ -97,33 +97,26 @@ export const CheckoutModal: React.FC = () => {
     setIsSubmittingOrder(true);
 
     try {
-      if (saveAddressOptIn) {
-        await authApi.saveProfile({
-          name: formData.name.trim(),
-          phone: formData.phone.trim(),
-          street: formData.street.trim(),
-          landmark: formData.landmark.trim(),
-          city: formData.city.trim() || 'Hajipur',
-          pincode: formData.pincode.trim() || '844102',
-          state: formData.state.trim() || 'Bihar',
-        });
-
-      }
-
+      const address = {
+        street: formData.street.trim(),
+        landmark: formData.landmark.trim(),
+        city: formData.city.trim(),
+        state: formData.state.trim(),
+        pincode: formData.pincode.trim(),
+      };
       await placeOrder({
         customerName: formData.name.trim(),
-        customerPhone: `+91 ${formData.phone.trim()}`,
-        customerEmail: authEmail || '',
-        address: {
-          street: formData.street.trim(),
-          landmark: formData.landmark.trim(),
-          city: formData.city.trim() || 'Hajipur',
-          state: formData.state.trim() || 'Bihar',
-          pincode: formData.pincode.trim() || '844102',
-        },
-        paymentMethod: formData.paymentMethod,
+        customerPhone: formData.phone.trim(),
+        address,
+        paymentMethod: 'Cash on Delivery (Pay when delivered)',
         couponCode: couponApplied ? couponCode.trim() : '',
+        expectedTotalPaise: Math.round(finalPayable * 100),
       });
+      if (saveAddressOptIn) {
+        await authApi.saveProfile({ ...address, name: formData.name.trim(), phone: formData.phone.trim() }).catch(() => {
+          showToast('Your order was placed. The address could not be saved for next time.', 'warning');
+        });
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Order could not be saved.', 'warning');
     } finally {
@@ -192,7 +185,7 @@ export const CheckoutModal: React.FC = () => {
               className="w-full py-3 px-4 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-2 transition-transform active:scale-95 cursor-pointer"
             >
               <FileText className="w-4 h-4 text-gold-300" />
-              <span>View &amp; Download Retail E-Invoice (GSTIN: 10MXOPK2445Q1ZT)</span>
+              <span>View and print order summary</span>
             </button>
 
             <button
@@ -317,7 +310,7 @@ export const CheckoutModal: React.FC = () => {
                     <div className="relative">
                       <input
                         type="email"
-                        placeholder="For digital invoice"
+                        placeholder="Your account email"
                         value={formData.email}
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                         className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-medium"
@@ -402,7 +395,7 @@ export const CheckoutModal: React.FC = () => {
                         onChange={(e) => setSaveAddressOptIn(e.target.checked)}
                         className="w-4 h-4 text-brand-600 rounded border-slate-300 focus:ring-brand-500 cursor-pointer"
                       />
-                      <span>Save my address for faster checkout next time (Supabase database)</span>
+                      <span>Save my address for faster checkout next time (Firestore database)</span>
                     </label>
                   </div>
                 </div>
@@ -414,54 +407,9 @@ export const CheckoutModal: React.FC = () => {
                 <span>2. Select Payment Mode</span>
               </div>
 
-              <div className="space-y-2 text-xs">
-                <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-colors ${
-                  formData.paymentMethod.includes('Cash')
-                    ? 'border-brand-500 bg-brand-50/70 text-brand-900 font-bold'
-                    : 'border-slate-200 hover:bg-slate-50'
-                }`}>
-                  <div className="flex items-center gap-2.5">
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="Cash on Delivery (Pay when delivered)"
-                      checked={formData.paymentMethod.includes('Cash')}
-                      onChange={(e) => setFormData({ ...formData, paymentMethod: e.target.value })}
-                      className="text-brand-600 focus:ring-brand-500"
-                    />
-                    <div>
-                      <p className="font-bold">Cash on Delivery (COD)</p>
-                      <p className="text-[11px] text-slate-500 font-normal">Pay cash or UPI at your doorstep in Hajipur</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">
-                    Most Popular
-                  </span>
-                </label>
-
-                <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-colors ${
-                  formData.paymentMethod.includes('UPI')
-                    ? 'border-brand-500 bg-brand-50/70 text-brand-900 font-bold'
-                    : 'border-slate-200 hover:bg-slate-50'
-                }`}>
-                  <div className="flex items-center gap-2.5">
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="Online UPI (Google Pay, PhonePe, Paytm)"
-                      checked={formData.paymentMethod.includes('UPI')}
-                      onChange={(e) => setFormData({ ...formData, paymentMethod: e.target.value })}
-                      className="text-brand-600 focus:ring-brand-500"
-                    />
-                    <div>
-                      <p className="font-bold">UPI QR / PhonePe / Google Pay</p>
-                      <p className="text-[11px] text-slate-500 font-normal">Instant digital confirmation</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] bg-brand-100 text-brand-800 px-2 py-0.5 rounded font-bold">
-                    Fast &amp; Easy
-                  </span>
-                </label>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                <p className="font-bold">Cash on delivery</p>
+                <p>Pay when your order arrives.</p>
               </div>
             </div>
 
@@ -496,7 +444,7 @@ export const CheckoutModal: React.FC = () => {
                   <input
                     type="text"
                     value={couponCode}
-                    onChange={(e) => setCouponCode(e.target.value)}
+                    onChange={(e) => { setCouponCode(e.target.value); setCouponApplied(false); }}
                     placeholder="Enter Coupon"
                     className="flex-1 px-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 uppercase font-mono"
                   />

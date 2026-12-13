@@ -3,6 +3,7 @@ node_modules/
 
 # Build outputs & archives
 dist/
+.vite-cache/
 *.zip
 
 # Environment variables
@@ -15,3 +16,15 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Firebase Admin service-account credentials
+*firebase-adminsdk*.json
+*firebase-service-account*.json
+*service-account*.json
+# Firebase Functions environment, emulator secrets and state
+/server/.env.*
+!/server/.env.example
+/server/.secret*
+.firebase/
+firebase-debug*.log
+firestore-debug*.log

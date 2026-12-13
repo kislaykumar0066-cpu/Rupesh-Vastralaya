@@ -99,7 +99,7 @@ export const StoreInfoSection: React.FC = () => {
                   {STORE_INFO.email}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Direct billing &amp; GST invoices available
+                  Contact the store for billing and GST invoices
                 </p>
               </div>
 
