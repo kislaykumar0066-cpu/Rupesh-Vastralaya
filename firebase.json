@@ -17,5 +17,24 @@
     "predeploy": [
       "npm --prefix \"$PROJECT_DIR\" run build:functions"
     ]
+  },
+  "hosting": {
+    "site": "rupeshvastralaya",
+    "public": "Public",
+    "ignore": [
+      "**"
+    ],
+    "redirects": [
+      {
+        "source": "/",
+        "destination": "https://shop-1035899303170.asia-south2.run.app/",
+        "type": 302
+      },
+      {
+        "source": "/merchant{,/**}",
+        "destination": "https://shop-1035899303170.asia-south2.run.app/merchant/",
+        "type": 302
+      }
+    ]
   }
 }

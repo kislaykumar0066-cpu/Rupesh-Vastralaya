@@ -4,9 +4,11 @@ The Android app opens the merchant portal in a browser Custom Tab. Both roles us
 
 ## Install and connect
 
-1. Install the signed `Rupesh-Merchant-1.1.0.apk` on an Android 8 or newer device.
-2. Open **Rupesh Merchant** and enter the HTTPS origin where the web app and Express API are running. Enter the origin or its `/merchant/` URL.
-3. Select **Open merchant dashboard**, choose **Admin** or **Merchant**, and select **Continue with Google**. The app saves the server address and opens the dashboard on the next launch.
+1. Install the signed `Rupesh-Merchant-1.2.0.apk` on an Android 8 or newer device.
+2. Open **Rupesh Merchant**. It opens the hosted merchant portal using [rupeshvastralaya.web.app/merchant/](https://rupeshvastralaya.web.app/merchant/).
+3. Choose **Admin** or **Merchant**, then select **Continue with Google**.
+
+To use another server, close the browser tab to return to the launcher. Enter its HTTPS origin or `/merchant/` URL, then select **Open merchant dashboard**. The app remembers a valid HTTPS server for the next launch.
 
 The browser portal is at `/merchant/` and the public storefront is at `/`. The APK includes the launcher and configuration screen. Dashboard screens run on the web server and require a connection.
 
@@ -37,7 +39,7 @@ $env:PORT = '5176'
 npm start
 ```
 
-Enable USB debugging on the development device and run `adb reverse tcp:5176 tcp:5176` in another terminal. Enter `http://localhost:5176` in the Android app. Use the deployed HTTPS address for regular use.
+Enable USB debugging on the development device and run `adb reverse tcp:5176 tcp:5176` in another terminal. Return to the launcher, enter `http://localhost:5176`, and select **Open merchant dashboard** for that preview. Use the deployed HTTPS address for regular use.
 
 ## Rebuild the APK
 

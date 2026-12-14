@@ -23,6 +23,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 
 public final class MerchantActivity extends Activity {
+    private static final String DEFAULT_ORIGIN = "https://rupeshvastralaya.web.app";
     private static final String ORIGIN_KEY = "merchant_origin";
     private EditText serverAddress;
     private TextView message;
@@ -69,8 +70,8 @@ public final class MerchantActivity extends Activity {
         label.setLabelFor(serverAddress.getId());
         serverAddress.setSingleLine(true);
         serverAddress.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        serverAddress.setHint("https://your-store.example");
-        serverAddress.setText(prefs.getString(ORIGIN_KEY, ""));
+        serverAddress.setHint(DEFAULT_ORIGIN);
+        serverAddress.setText(startupAddress(prefs.getString(ORIGIN_KEY, DEFAULT_ORIGIN)));
         addBelow(content, serverAddress, 6);
 
         Button open = new Button(this);
@@ -87,7 +88,7 @@ public final class MerchantActivity extends Activity {
         setContentView(screen);
         content.setFocusableInTouchMode(true);
         content.requestFocus();
-        if (state == null && !prefs.getString(ORIGIN_KEY, "").isEmpty()) {
+        if (state == null) {
             content.post(() -> openPortal(prefs));
         }
     }
@@ -101,6 +102,18 @@ public final class MerchantActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(margin);
         parent.addView(child, params);
+    }
+
+    static String startupAddress(String savedAddress) {
+        try {
+            URI portal = portalUri(savedAddress);
+            if ("https".equals(portal.getScheme()) && !"localhost".equalsIgnoreCase(portal.getHost())) {
+                return savedAddress;
+            }
+        } catch (URISyntaxException ignored) {
+            // Use the hosted portal when an old setting is invalid.
+        }
+        return DEFAULT_ORIGIN;
     }
 
     static URI portalUri(String address) throws URISyntaxException {
