@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import express from 'express';
@@ -652,8 +653,11 @@ export function createApp({
 
   app.all(['/api', '/api/{*path}'], (_req, _res, next) => next(new HttpError(404, 'API route not found.')));
   app.use(express.static(distDir, { index: false, maxAge: isProduction ? '1h' : 0 }));
-  app.get('/{*path}', (req, res, next) => {
-    res.sendFile(path.join(distDir, 'index.html'), (error) => { if (error) next(error); });
+  app.get('/assets/{*asset}', (_req, res) => res.sendStatus(404));
+  app.get('/{*path}', async (_req, res) => {
+    // Hash the content so same-size HTML builds with normalized timestamps get different ETags.
+    const html = await readFile(path.join(distDir, 'index.html'));
+    res.set('Cache-Control', 'no-cache').type('html').send(html);
   });
 
   app.use((error, _req, res, _next) => {
