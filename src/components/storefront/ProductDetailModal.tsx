@@ -57,7 +57,7 @@ export const ProductDetailModal: React.FC = () => {
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
     >
       <div 
-        className="relative bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
+        className="relative bg-white rounded-3xl max-w-4xl w-full max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Close Button */}
@@ -69,10 +69,10 @@ export const ProductDetailModal: React.FC = () => {
           <X className="w-5 h-5" />
         </button>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 p-4 sm:p-8">
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6 p-4 sm:p-8">
           
           {/* Left Column: Image Gallery */}
-          <div className="md:col-span-6 space-y-4">
+          <div className="lg:col-span-6 space-y-4">
             {/* Main Featured Image */}
             <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 shadow-inner group">
               <img
@@ -125,7 +125,7 @@ export const ProductDetailModal: React.FC = () => {
           </div>
 
           {/* Right Column: Product Info & Actions */}
-          <div className="md:col-span-6 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-6 flex flex-col justify-between space-y-4">
             <div>
               {/* Category & Assured Badge */}
               <div className="flex items-center justify-between mb-1.5">

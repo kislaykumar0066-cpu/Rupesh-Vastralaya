@@ -70,7 +70,7 @@ export function createApp({
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://images.unsplash.com'],
         fontSrc: ["'self'", 'data:'],
-        connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com'],
+        connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com', 'https://api.bigdatacloud.net'],
         frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com', 'https://accounts.google.com',
           'https://' + projectId + '.firebaseapp.com'],
         upgradeInsecureRequests: isProduction ? [] : null,

@@ -41,11 +41,11 @@ export const CartDrawer: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-white shadow-2xl flex flex-col justify-between">
+      <div className="absolute inset-y-0 right-0 flex w-full sm:max-w-md">
+        <div className="flex h-full min-w-0 flex-1 flex-col bg-white shadow-2xl">
           
           {/* Header */}
-          <div className="p-4 sm:p-5 bg-brand-500 text-white flex items-center justify-between shadow-md">
+          <div className="flex shrink-0 items-center justify-between bg-brand-500 p-3 text-white shadow-md sm:p-5">
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-5 h-5 text-gold-300" />
               <div>
@@ -65,7 +65,7 @@ export const CartDrawer: React.FC = () => {
           </div>
 
           {/* Cart Items List */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 divide-y divide-slate-100">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 divide-y divide-slate-100">
             {cart.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-4">
                 <div className="w-20 h-20 rounded-full bg-brand-50 flex items-center justify-center text-brand-500 shadow-inner">
@@ -90,7 +90,7 @@ export const CartDrawer: React.FC = () => {
             ) : (
               <div className="space-y-4 pt-1">
                 {cart.map((item) => (
-                  <div key={item.id} className="pt-3 first:pt-0 flex gap-3.5 items-start">
+                  <div key={item.id} className="flex items-start gap-2.5 pt-3 first:pt-0 sm:gap-3.5">
                     {/* Item Thumbnail */}
                     <img
                       src={item.product.images[0]}
@@ -118,7 +118,7 @@ export const CartDrawer: React.FC = () => {
                       </div>
 
                       {/* Quantity Controls */}
-                      <div className="flex items-center justify-between mt-2.5">
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1">
                         <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
                           <button
                             onClick={() => updateCartQuantity(item.id, item.quantity - 1)}
@@ -163,7 +163,7 @@ export const CartDrawer: React.FC = () => {
 
           {/* Footer & Order Summary */}
           {cart.length > 0 && (
-            <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 space-y-3.5">
+            <div className="shrink-0 space-y-2.5 border-t border-slate-200 bg-slate-50 p-3 sm:space-y-3.5 sm:p-5">
               
               {/* Savings banner */}
               {totalSavings > 0 && (

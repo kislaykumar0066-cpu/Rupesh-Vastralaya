@@ -168,7 +168,7 @@ export const ProductListing: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         
         {/* Top Control Bar */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center flex-wrap gap-2">
               <span>Rupesh Vastralaya Catalogue</span>
@@ -190,20 +190,21 @@ export const ProductListing: React.FC = () => {
             {/* Mobile Filter Toggle */}
             <button
               onClick={() => setShowMobileFilters(!showMobileFilters)}
-              className="md:hidden flex items-center gap-1.5 px-3 py-2 bg-slate-100 rounded-xl text-xs font-bold text-slate-700"
+              className="lg:hidden flex min-h-11 items-center gap-1.5 px-3 py-2 bg-slate-100 rounded-xl text-xs font-bold text-slate-700"
             >
               <Filter className="w-3.5 h-3.5" />
               <span>Filters ({hasActiveFilters ? 'Active' : 'All'})</span>
             </button>
 
             {/* Sort Dropdown */}
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+            <div className="flex min-h-11 min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
               <ArrowUpDown className="w-3.5 h-3.5 text-brand-600" />
               <span className="font-semibold">Sort by:</span>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
+                aria-label="Sort garments"
+                className="min-w-0 bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
               >
                 <option value="popularity">Popularity (Most Reviewed)</option>
                 <option value="priceLow">Price: Low to High</option>
@@ -227,11 +228,11 @@ export const ProductListing: React.FC = () => {
         </div>
 
         {/* Main Content Layout: Sidebar Filters + Products Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+        <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-12">
           
           {/* Desktop Filter Sidebar */}
-          <div className={`md:col-span-3 space-y-5 ${showMobileFilters ? 'block' : 'hidden md:block'}`}>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-6 sticky top-28">
+          <div className={`lg:col-span-3 min-w-0 space-y-5 ${showMobileFilters ? 'block' : 'hidden lg:block'}`}>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-6">
               
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -392,9 +393,9 @@ export const ProductListing: React.FC = () => {
           </div>
 
           {/* Product Grid Area */}
-          <div className="md:col-span-9">
+          <div className="min-w-0 lg:col-span-9">
             {filteredProducts.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+              <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3">
                 {filteredProducts.map((product) => (
                   <ProductCard key={product.id} product={product} />
                 ))}

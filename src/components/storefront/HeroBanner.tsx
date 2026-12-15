@@ -88,16 +88,16 @@ export const HeroBanner: React.FC = () => {
 
   return (
     <div className="relative overflow-hidden bg-slate-900 text-white select-none">
-      <div className={`w-full min-h-[380px] sm:min-h-[440px] md:min-h-[480px] bg-gradient-to-r ${slide.bgGradient} transition-colors duration-700 relative flex items-center`}>
+      <div className={`w-full md:min-h-[440px] bg-gradient-to-r ${slide.bgGradient} transition-colors duration-700 relative flex items-center`}>
         
         {/* Subtle Decorative Golden Glow Orbs */}
         <div className="absolute -top-24 -left-24 w-96 h-96 bg-gold-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="absolute -bottom-24 -right-24 w-96 h-96 bg-brand-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 md:py-12 w-full grid grid-cols-1 md:grid-cols-12 gap-8 items-center relative z-10">
+        <div className="max-w-7xl mx-auto w-full px-4 pb-16 pt-7 sm:px-6 md:py-12 grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-8 items-center relative z-10">
           
           {/* Left Text Content */}
-          <div className="md:col-span-7 space-y-4 text-center md:text-left">
+          <div className="min-w-0 space-y-3 md:col-span-7 md:space-y-4 text-center md:text-left">
             {/* Tag Badge */}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wider uppercase border border-gold-400/40 bg-gold-400/10 text-gold-300">
               <Sparkles className="w-3.5 h-3.5 text-gold-400 animate-spin" />
@@ -118,7 +118,7 @@ export const HeroBanner: React.FC = () => {
             </p>
 
             {/* Offer highlight pill */}
-            <div className="flex items-center gap-3 justify-center md:justify-start pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 md:justify-start">
               <span className="bg-gradient-to-r from-amber-500 to-gold-600 text-slate-950 font-black text-xs sm:text-sm px-3.5 py-1.5 rounded-lg shadow-md flex items-center gap-1.5">
                 <Tag className="w-4 h-4" />
                 {slide.offerText}
@@ -151,13 +151,13 @@ export const HeroBanner: React.FC = () => {
           </div>
 
           {/* Right Product Spotlight Image */}
-          <div className="md:col-span-5 flex justify-center relative">
-            <div className="relative group">
+          <div className="relative flex min-w-0 justify-center md:col-span-5">
+            <div className="group relative w-full max-w-[14rem] sm:max-w-72">
               {/* Outer decorative ring */}
               <div className="absolute -inset-1.5 bg-gradient-to-tr from-gold-500 to-brand-500 rounded-2xl blur-md opacity-40 group-hover:opacity-75 transition duration-500"></div>
               
               {/* Image Container */}
-              <div className="relative w-64 h-80 sm:w-72 sm:h-96 rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20">
+              <div className="relative aspect-[4/5] w-full rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20">
                 <img
                   src={slide.image}
                   alt={slide.title}
@@ -166,7 +166,7 @@ export const HeroBanner: React.FC = () => {
                 
                 {/* Floating Store Badge */}
                 <div className="absolute bottom-3 left-3 right-3 bg-slate-900/80 backdrop-blur-md p-2.5 rounded-xl border border-white/10 text-xs">
-                  <div className="flex items-center justify-between font-bold">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-bold">
                     <span className="text-gold-300">Rupesh Vastralaya</span>
                     <span className="text-emerald-400">Available In Store</span>
                   </div>
@@ -180,21 +180,21 @@ export const HeroBanner: React.FC = () => {
         {/* Carousel Prev/Next Buttons */}
         <button
           onClick={prevSlide}
-          className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-slate-900/40 hover:bg-slate-900/80 text-white flex items-center justify-center backdrop-blur-sm border border-white/20 transition-all z-20"
+          className="absolute bottom-2.5 left-[calc(50%-6rem)] h-10 w-10 md:bottom-auto md:left-2 md:top-1/2 md:-translate-y-1/2 lg:left-4 rounded-full bg-slate-900/40 hover:bg-slate-900/80 text-white flex items-center justify-center backdrop-blur-sm border border-white/20 transition-all z-20"
           aria-label="Previous Slide"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
         <button
           onClick={nextSlide}
-          className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-slate-900/40 hover:bg-slate-900/80 text-white flex items-center justify-center backdrop-blur-sm border border-white/20 transition-all z-20"
+          className="absolute bottom-2.5 right-[calc(50%-6rem)] h-10 w-10 md:bottom-auto md:right-2 md:top-1/2 md:-translate-y-1/2 lg:right-4 rounded-full bg-slate-900/40 hover:bg-slate-900/80 text-white flex items-center justify-center backdrop-blur-sm border border-white/20 transition-all z-20"
           aria-label="Next Slide"
         >
           <ChevronRight className="w-5 h-5" />
         </button>
 
         {/* Indicators Dots */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 z-20">
+        <div className="absolute bottom-6 left-1/2 md:bottom-3 -translate-x-1/2 flex items-center gap-2 z-20">
           {SLIDES.map((_, idx) => (
             <button
               key={idx}

@@ -107,11 +107,11 @@ export const CustomerAccountModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label="Customer account"
-        className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200 relative flex flex-col"
+        className="bg-white rounded-3xl max-w-3xl w-full max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl border border-slate-200 relative flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="p-4 sm:p-6 bg-brand-900 text-white flex items-center justify-between border-b border-brand-800">
+        <div className="flex min-w-0 items-center justify-between gap-2 border-b border-brand-800 bg-brand-900 p-3 text-white sm:p-6">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-brand-500 border-2 border-gold-400 flex items-center justify-center font-bold text-lg text-white shadow shrink-0">
               {currentCustomer ? customerInitials : <Package className="w-6 h-6 text-gold-300" />}
@@ -238,7 +238,7 @@ export const CustomerAccountModal: React.FC = () => {
                   {displayedOrders.length === 0 ? (
                     <div className="text-center py-12 text-slate-400">
                       <Package className="w-12 h-12 mx-auto mb-2 text-slate-300" />
-                      <p className="font-bold text-slate-700">No orders found for this mobile number</p>
+                      <p className="font-bold text-slate-700">No orders yet</p>
                       <p className="text-xs text-slate-500 mt-1">Browse our ethnic collections and place your first order!</p>
                       <button
                         onClick={() => {

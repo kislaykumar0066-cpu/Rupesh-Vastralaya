@@ -73,7 +73,7 @@ export const DealsCarousel: React.FC = () => {
         </div>
 
         {/* Product Cards Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
           {dealProducts.slice(0, 4).map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}

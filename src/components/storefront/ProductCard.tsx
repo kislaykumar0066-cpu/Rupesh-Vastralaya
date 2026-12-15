@@ -23,7 +23,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   return (
     <div
       onClick={() => setSelectedProduct(product)}
-      className="group relative bg-white rounded-2xl border border-slate-200/90 hover:border-brand-500/40 shadow-sm hover:shadow-card-hover transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer"
+      className="group relative bg-white rounded-2xl border border-slate-200/90 hover:border-brand-500/40 shadow-sm hover:shadow-card-hover transition-all duration-300 flex min-w-0 flex-col justify-between overflow-hidden cursor-pointer"
     >
       {/* 1. Image Container */}
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100">
@@ -35,7 +35,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         />
 
         {/* Top Badges */}
-        <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 items-start">
+        <div className="absolute top-2 left-2 sm:left-2.5 sm:top-2.5 flex flex-col gap-1 items-start">
           {/* Discount Pill */}
           <span className="bg-emerald-600 text-white font-extrabold text-[10px] px-2 py-0.5 rounded shadow-sm tracking-wide">
             {product.discountPercent}% OFF
@@ -60,7 +60,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             e.stopPropagation();
             toggleWishlist(product.id);
           }}
-          className={`absolute top-2.5 right-2.5 p-2 rounded-full backdrop-blur-md transition-all ${
+          className={`absolute right-1.5 top-1.5 grid h-9 w-9 place-items-center rounded-full sm:right-2.5 sm:top-2.5 backdrop-blur-md transition-all ${
             isWishlisted
               ? 'bg-rose-50 text-rose-500 shadow-md scale-105'
               : 'bg-white/80 text-slate-600 hover:text-rose-500 hover:bg-white'
@@ -80,14 +80,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       </div>
 
       {/* 2. Product Information Content */}
-      <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between">
+      <div className="flex min-w-0 flex-1 flex-col justify-between p-2.5 sm:p-4">
         <div>
           {/* Category & Assured Badge */}
-          <div className="flex items-center justify-between mb-1 text-[11px]">
-            <span className="text-slate-500 font-medium truncate max-w-[130px]">
+          <div className="mb-1 flex min-w-0 items-center justify-between gap-1 text-[11px]">
+            <span className="min-w-0 truncate font-medium text-slate-600">
               {product.category} &bull; {product.subcategory}
             </span>
-            <span className="bg-gold-50 text-gold-800 border border-gold-300/80 px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5">
+            <span className="bg-gold-50 text-gold-800 border border-gold-300/80 px-1.5 py-0.5 hidden shrink-0 items-center gap-0.5 whitespace-nowrap rounded text-[10px] font-bold xl:flex">
               <span>RV Assured</span>
               <Sparkles className="w-2.5 h-2.5 text-gold-600" />
             </span>
@@ -95,11 +95,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
           {/* Product Name */}
           <h3 className="text-xs sm:text-sm font-semibold text-slate-800 line-clamp-2 leading-snug group-hover:text-brand-600 transition-colors mb-1.5">
-            {product.name}
+            <button type="button" className="block w-full text-left" onClick={(event) => {
+              event.stopPropagation();
+              setSelectedProduct(product);
+            }}>
+              {product.name}
+            </button>
           </h3>
 
           {/* Star Rating & Reviews */}
-          <div className="flex items-center gap-1.5 mb-2.5">
+          <div className="mb-2 flex min-w-0 items-center gap-1.5">
             <div className="flex items-center gap-0.5 bg-emerald-600 text-white px-1.5 py-0.5 rounded text-[10px] font-bold">
               <span>{product.rating}</span>
               <Star className="w-2.5 h-2.5 fill-white" />
@@ -110,14 +115,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </div>
 
           {/* Price Section */}
-          <div className="flex items-baseline gap-2 mb-2">
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-base sm:text-lg font-black text-slate-900">
               ₹{product.price.toLocaleString('en-IN')}
             </span>
             <span className="text-xs text-slate-400 line-through">
               ₹{product.originalPrice.toLocaleString('en-IN')}
             </span>
-            <span className="text-[11px] font-bold text-emerald-600">
+            <span className="hidden text-[11px] font-bold text-emerald-700 sm:inline">
               Save ₹{(product.originalPrice - product.price).toLocaleString('en-IN')}
             </span>
           </div>
@@ -146,7 +151,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           <button
             onClick={handleQuickAdd}
             disabled={!product.inStock}
-            className={`w-full py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm ${
+            className={`min-h-10 w-full rounded-xl px-1.5 py-2 text-xs font-bold sm:px-3 flex items-center justify-center gap-1.5 transition-all shadow-sm ${
               !product.inStock
                 ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                 : justAdded

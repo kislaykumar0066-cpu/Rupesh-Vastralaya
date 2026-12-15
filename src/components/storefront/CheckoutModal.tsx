@@ -218,7 +218,7 @@ export const CheckoutModal: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in">
       <div 
-        className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 relative"
+        className="bg-white rounded-3xl max-w-3xl w-full max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl border border-slate-200 relative"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -240,10 +240,10 @@ export const CheckoutModal: React.FC = () => {
         </div>
 
         {/* Checkout Form & Order Summary */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
           
           {/* Left Column: Shipping Address & Payment Selection */}
-          <div className="md:col-span-7 space-y-4">
+          <div className="lg:col-span-7 space-y-4">
             
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 text-sm font-bold text-slate-900">
               <div className="flex items-center gap-2">
@@ -416,7 +416,7 @@ export const CheckoutModal: React.FC = () => {
           </div>
 
           {/* Right Column: Order Items & Price Summary */}
-          <div className="md:col-span-5 bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-5 bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 flex flex-col justify-between space-y-4">
             <div>
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-200">
                 Order Review ({cart.length} items)
