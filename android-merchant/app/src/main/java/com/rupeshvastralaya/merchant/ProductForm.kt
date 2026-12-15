@@ -1,0 +1,217 @@
+package com.rupeshvastralaya.merchant
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) -> Unit, archive: () -> Unit) {
+    var name by rememberSaveable(product.id) { mutableStateOf(product.name) }
+    var category by rememberSaveable(product.id) { mutableStateOf(product.category) }
+    var subcategory by rememberSaveable(product.id) { mutableStateOf(product.subcategory) }
+    var description by rememberSaveable(product.id) { mutableStateOf(product.description) }
+    var fabric by rememberSaveable(product.id) { mutableStateOf(product.fabric) }
+    var occasion by rememberSaveable(product.id) { mutableStateOf(product.occasion) }
+    var care by rememberSaveable(product.id) { mutableStateOf(product.careInstructions) }
+    var price by rememberSaveable(product.id) { mutableStateOf(product.price.toString().takeIf { product.id.isNotBlank() }.orEmpty()) }
+    var original by rememberSaveable(product.id) { mutableStateOf(product.originalPrice.toString().takeIf { product.id.isNotBlank() }.orEmpty()) }
+    val startingStock = rememberSaveable(product.id) { product.stock }
+    var stock by rememberSaveable(product.id) { mutableStateOf(startingStock.toString()) }
+    var sizes by rememberSaveable(product.id) { mutableStateOf(product.sizes.joinToString(", ")) }
+    var colors by rememberSaveable(product.id) { mutableStateOf(product.colors.joinToString(", ") { it.name + ":" + it.hex }) }
+    var images by remember(product.id) { mutableStateOf(product.images) }
+    var imageLoading by remember { mutableStateOf(false) }
+    var trending by rememberSaveable(product.id) { mutableStateOf(product.trending) }
+    var newArrival by rememberSaveable(product.id) { mutableStateOf(product.newArrival) }
+    var deal by rememberSaveable(product.id) { mutableStateOf(product.deal) }
+    var confirmArchive by remember { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null || images.size >= 6) return@rememberLauncherForActivityResult
+        scope.launch {
+            imageLoading = true
+            try {
+                val encoded = withContext(Dispatchers.IO) { encodePhoto(resolver, uri) }
+                if (images.sumOf(String::length) + encoded.length > 650000) {
+                    error = "The combined photos exceed the store’s upload limit. Remove a photo and try again."
+                } else images = images + encoded
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "This photo could not be prepared. Choose another image."
+            } finally {
+                imageLoading = false
+            }
+        }
+    }
+
+    fun saveChanges() {
+        val priceValue = price.toDoubleOrNull()
+        val originalValue = if (original.isBlank()) priceValue else original.toDoubleOrNull()
+        val stockCount = stock.toIntOrNull()
+        if (name.isBlank() || priceValue == null || priceValue !in 0.0..1000000.0 ||
+            originalValue == null || originalValue !in 0.0..1000000.0 || stockCount == null || stockCount !in 0..1000000
+        ) {
+            error = "Enter a product name, valid prices, and a whole stock quantity."
+            return
+        }
+        val variants = sizes.split(",").map(String::trim).filter(String::isNotBlank)
+        if (variants.size > 30 || variants.any { it.length > 60 }) {
+            error = "Enter up to 30 sizes using 60 characters or fewer per size."
+            return
+        }
+        val colorItems = colors.split(",").map(String::trim).filter(String::isNotBlank).map { it.split(":", limit = 2) }
+        val hex = Regex("#[0-9A-Fa-f]{6}")
+        if (colorItems.size > 20 || colorItems.any {
+                it.size != 2 || it[0].isBlank() || it[0].trim().length > 60 || !hex.matches(it[1].trim())
+            }) {
+            error = "Enter colors as name and hex code, such as Indigo:#312B68."
+            return
+        }
+        error = null
+        save(product.copy(
+            name = name.trim(), category = category, subcategory = subcategory.trim(), description = description.trim(),
+            fabric = fabric.trim(), occasion = occasion.trim(), careInstructions = care.trim(), price = priceValue,
+            originalPrice = originalValue, stock = stockCount, sizes = variants,
+            colors = colorItems.map { ProductColor(it[0].trim(), it[1].trim()) }, images = images,
+            trending = trending, newArrival = newArrival, deal = deal
+        ), startingStock.takeIf { product.id.isNotBlank() })
+    }
+
+    Page {
+        item { ScreenHeading(if (product.id.isEmpty()) "New product" else product.name) }
+        item {
+            Panel {
+                MerchantField("Product name", name) { name = it.take(160) }
+                Text("Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    productCategories.forEach { value ->
+                        FilterChip(selected = category == value, onClick = { category = value }, label = { Text(value) })
+                    }
+                }
+                MerchantField("Subcategory", subcategory) { subcategory = it.take(80) }
+                MerchantField("Description", description, lines = 3) { description = it.take(2000) }
+                MerchantField("Fabric", fabric) { fabric = it.take(120) }
+                MerchantField("Occasion", occasion) { occasion = it.take(120) }
+                MerchantField("Care instructions", care, lines = 2) { care = it.take(500) }
+            }
+        }
+        item {
+            Panel {
+                Text("Price and stock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                MerchantField("Price in ₹", price, keyboard = KeyboardType.Decimal) { price = it.take(14) }
+                MerchantField("Original price in ₹", original, keyboard = KeyboardType.Decimal) { original = it.take(14) }
+                MerchantField("Units in stock", stock, keyboard = KeyboardType.Number) { stock = it.take(7) }
+                MerchantField("Sizes separated by commas", sizes) { sizes = it.take(1800) }
+                MerchantField("Colors as Name:#RRGGBB", colors, lines = 2) { colors = it.take(1400) }
+            }
+        }
+        item {
+            Panel {
+                Text("Product photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (images.isEmpty()) Text("Choose up to six photos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                images.forEachIndexed { index, image ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ProductThumb(image, Modifier.size(56.dp))
+                        Text("Photo " + (index + 1), Modifier.weight(1f))
+                        IconButton(onClick = { images = images.filterIndexed { at, _ -> at != index } }, enabled = !busy && !imageLoading) {
+                            Icon(Icons.Outlined.Close, "Remove photo " + (index + 1))
+                        }
+                    }
+                }
+                OutlinedButton(onClick = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    enabled = images.size < 6 && !busy && !imageLoading) {
+                    Text(if (imageLoading) "Preparing photo…" else "Add photo")
+                }
+            }
+        }
+        item {
+            Panel {
+                Text("Product labels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                LabelSwitch("Trending", trending) { trending = it }
+                LabelSwitch("New arrival", newArrival) { newArrival = it }
+                LabelSwitch("Deal of the day", deal) { deal = it }
+            }
+        }
+        error?.let { message -> item { ErrorMessage(message, { error = null }) } }
+        item {
+            Button(onClick = ::saveChanges, enabled = !busy && !imageLoading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Save product")
+            }
+        }
+        if (product.id.isNotEmpty()) item {
+            OutlinedButton(onClick = { confirmArchive = true }, enabled = !busy) { Text("Archive product", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (confirmArchive) AlertDialog(onDismissRequest = { confirmArchive = false }, title = { Text("Archive product?") },
+        text = { Text(product.name + " will be removed from your active inventory.") },
+        confirmButton = { Button(onClick = { confirmArchive = false; archive() }) { Text("Archive product") } },
+        dismissButton = { TextButton(onClick = { confirmArchive = false }) { Text("Cancel") } })
+}
+
+@Composable
+internal fun MerchantField(
+    label: String, value: String, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text, update: (String) -> Unit
+) {
+    OutlinedTextField(value, update, Modifier.fillMaxWidth(), singleLine = lines == 1, minLines = lines,
+        label = { Text(label) }, keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+}
+
+@Composable
+private fun LabelSwitch(label: String, enabled: Boolean, update: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = update)
+    }
+}
+
+private fun encodePhoto(resolver: ContentResolver, uri: Uri): String {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    val longest = maxOf(options.outWidth, options.outHeight)
+    require(longest > 0) { "Unsupported photo." }
+    var sample = 1
+    while (longest / sample > 1200) sample *= 2
+    options.inJustDecodeBounds = false
+    options.inSampleSize = sample
+    val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: throw IllegalArgumentException("Unsupported photo.")
+    try {
+        val output = ByteArrayOutputStream()
+        for (quality in listOf(84, 70, 56, 42, 28, 16)) {
+            output.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            if (output.size() in 1..77000) {
+                return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            }
+        }
+        throw IllegalArgumentException("Photo is too large.")
+    } finally {
+        bitmap.recycle()
+    }
+}

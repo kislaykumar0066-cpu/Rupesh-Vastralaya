@@ -35,7 +35,7 @@ export function MerchantOnboarding() {
     setError('');
     try {
       const { merchant } = await authApi.onboardMerchant({ name, email });
-      setMerchants((previous) => [...previous, merchant].sort((a, b) => a.name.localeCompare(b.name)));
+      setMerchants((previous) => [...previous.filter((row) => row.id !== merchant.id), merchant].sort((a, b) => a.name.localeCompare(b.name)));
       setName('');
       setEmail('');
       setMessage(merchant.name + ' can now sign in with their Google account.');
@@ -88,7 +88,7 @@ export function MerchantOnboarding() {
         </form>
         <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="merchant-list-title">
           <div className="flex items-center justify-between gap-3">
-            <h2 id="merchant-list-title" className="font-bold text-slate-900">Approved merchants</h2>
+            <h2 id="merchant-list-title" className="font-bold text-slate-900">Merchant directory</h2>
             <button type="button" disabled={loading || saving} onClick={() => setAttempt((value) => value + 1)}
               className="text-sm font-semibold text-brand-700 disabled:text-slate-500">Refresh</button>
           </div>
@@ -103,12 +103,16 @@ export function MerchantOnboarding() {
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                        {merchant.status === 'active' ? 'Active' : merchant.status === 'suspended' ? 'Suspended' : 'Approved'}
+                        {merchant.status === 'pending' ? 'Pending' : merchant.status === 'active' ? 'Active' : merchant.status === 'suspended' ? 'Suspended' : 'Approved'}
                       </span>
-                      <button type="button" disabled={Boolean(updatingMerchant)} onClick={() => void toggleMerchantAccess(merchant)}
+                      {merchant.status === 'pending' ? (
+                        <button type="button" disabled={saving} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold" onClick={() => { setName(merchant.name); setEmail(merchant.email); }}>
+                          Review request
+                        </button>
+                      ) : <button type="button" disabled={Boolean(updatingMerchant)} onClick={() => void toggleMerchantAccess(merchant)}
                         className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold disabled:opacity-60">
                         {merchant.status === 'suspended' ? 'Restore access' : 'Suspend access'}
-                      </button>
+                      </button>}
                     </div>
                   </li>
                 ))}

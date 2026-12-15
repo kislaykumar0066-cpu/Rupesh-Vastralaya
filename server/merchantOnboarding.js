@@ -21,7 +21,7 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
     return email;
   }
 
-  async function authorize(role, decoded, user, bind = false) {
+  async function authorize(role, decoded, user, bind = false, { native = false } = {}) {
     const email = googleEmail(decoded, user);
     if (role === 'platform-admin') {
       if (!configuredAdmin || !emailPattern.test(configuredAdmin)) throw new HttpError(503, 'Admin sign-in is not configured.');
@@ -35,9 +35,12 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
     const ref = roster.doc(rosterKey(email));
     const validate = (record) => {
       if (!record || record.email !== email || (record.firebase_uid && record.firebase_uid !== user.uid)) {
-        throw new HttpError(403, 'Your Google account has not been approved for Merchant sign-in.');
+        throw new HttpError(403, 'Your Google account has not been approved for Merchant sign-in.', 'MERCHANT_APPROVAL_REQUIRED');
       }
       if (record.suspended) throw new HttpError(403, 'Merchant access has been suspended.');
+      if (record.requested_at && !record.approved_at) {
+        throw new HttpError(403, 'Your request is awaiting Admin approval.', 'MERCHANT_REQUEST_PENDING');
+      }
       return record;
     };
     const record = bind ? await firestore.runTransaction(async (transaction) => {
@@ -48,6 +51,11 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
       return found;
     }) : validate((await ref.get()).data());
     if (!bind && record.firebase_uid !== user.uid) throw new HttpError(403, 'Sign in again to connect your merchant account.');
+    const changedAt = Date.parse(record.access_changed_at);
+    if (native && Number.isFinite(changedAt) &&
+        (!Number.isFinite(decoded.auth_time) || decoded.auth_time < Math.ceil(changedAt / 1000))) {
+      throw new HttpError(401, 'Your access changed. Sign in again.', 'NATIVE_SIGN_IN_REQUIRED');
+    }
     return { role: 'admin', workspace: user.uid, merchantRevision: record.session_revision ?? 0 };
   }
 
@@ -55,8 +63,25 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
     id: rosterKey(record.email),
     name: record.name,
     email: record.email,
-    status: record.suspended ? 'suspended' : record.firebase_uid ? 'active' : 'approved',
+    status: record.requested_at && !record.approved_at ? 'pending' :
+      record.suspended ? 'suspended' : record.firebase_uid ? 'active' : 'approved',
   });
+
+  async function requestAccess(decoded, user) {
+    const email = googleEmail(decoded, user);
+    if (email === configuredAdmin || !isWorkspaceId(user.uid) || user.uid === PRIMARY_WORKSPACE) {
+      throw new HttpError(403, 'This Google account cannot request Merchant access.');
+    }
+    const ref = roster.doc(rosterKey(email));
+    return firestore.runTransaction(async (transaction) => {
+      const existing = (await transaction.get(ref)).data();
+      if (existing) return summary(existing);
+      const name = String(user.displayName || email).trim().slice(0, 120);
+      const record = { name, email, requested_at: new Date().toISOString() };
+      await transaction.set(ref, record);
+      return summary(record);
+    });
+  }
 
   function mount(app, { requireAuth, requirePlatformAdmin }) {
     app.get('/api/platform/merchants', requireAuth, requirePlatformAdmin, async (_req, res) => {
@@ -72,10 +97,14 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
       }
       if (email === configuredAdmin) throw new HttpError(409, 'The Admin account cannot also be onboarded as a merchant.');
       const ref = roster.doc(rosterKey(email));
-      const record = { name, email, approved_at: new Date().toISOString(), approved_by: req.auth.uid };
-      await firestore.runTransaction(async (transaction) => {
-        if ((await transaction.get(ref)).exists) throw new HttpError(409, 'This merchant email is already approved.');
-        await transaction.set(ref, record);
+      const record = await firestore.runTransaction(async (transaction) => {
+        const existing = (await transaction.get(ref)).data();
+        if (existing && (!existing.requested_at || existing.approved_at)) {
+          throw new HttpError(409, 'This merchant email is already approved.');
+        }
+        const approved = { ...existing, name, email, approved_at: new Date().toISOString(), approved_by: req.auth.uid };
+        await transaction.set(ref, approved);
+        return approved;
       });
       res.status(201).json({ merchant: summary(record) });
     });
@@ -88,6 +117,7 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
       const merchant = await firestore.runTransaction(async (transaction) => {
         const record = (await transaction.get(ref)).data();
         if (!record) throw new HttpError(404, 'Merchant not found.');
+        if (record.requested_at && !record.approved_at) throw new HttpError(409, 'Approve this request first.');
         if (Boolean(record.suspended) === suspended) return record;
         const updated = {
           ...record, suspended, session_revision: (record.session_revision ?? 0) + 1,
@@ -100,5 +130,5 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
     });
   }
 
-  return { authorize, mount };
+  return { authorize, requestAccess, mount };
 }

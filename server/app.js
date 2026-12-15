@@ -8,6 +8,7 @@ import { MongoNetworkError, MongoServerError, MongoServerSelectionError } from '
 import { createFirebaseAdmin } from './firebaseAdmin.js';
 import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
 import { createMerchantOnboarding } from './merchantOnboarding.js';
+import { createNativeMerchantAuth } from './nativeMerchantAuth.js';
 import { createOrderService } from './orderService.js';
 import { createOrderSheetExport } from './orderSheetExport.js';
 import starterProducts from './starterCatalog.json' with { type: 'json' };
@@ -103,6 +104,7 @@ export function createApp({
     constructor(status, message, code) { super(message); this.status = status; this.code = code; }
   }
   const merchantOnboarding = createMerchantOnboarding({ firestore, HttpError, adminMail: process.env.ADMIN_MAIL });
+  const nativeMerchant = createNativeMerchantAuth({ firebaseAuth, merchantOnboarding, HttpError });
   const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts });
   const orderService = createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled: Boolean(googleSheetWebhookUrl) });
 
@@ -496,8 +498,21 @@ export function createApp({
   app.get('/api/catalog', async (_req, res) => {
     res.json({ products: await merchantWorkspace.readProducts(PRIMARY_WORKSPACE) });
   });
-  merchantWorkspace.mount(app, { productBody: jsonBody(768 * 1024), requireAuth, requireAdmin });
-  merchantOnboarding.mount(app, { requireAuth, requirePlatformAdmin });
+  const requireMerchantAuth = nativeMerchant.forMerchantRoute(requireAuth);
+  merchantWorkspace.mount(app, { productBody: jsonBody(768 * 1024), requireAuth: requireMerchantAuth, requireAdmin });
+  merchantOnboarding.mount(app, { requireAuth: requireMerchantAuth, requirePlatformAdmin });
+
+  app.get('/api/native/session', async (req, res) => {
+    const session = await nativeMerchant.authorize(req);
+    res.json({ authenticated: true, user: publicUser(session.user), role: session.role, workspace: session.workspace });
+  });
+  app.post('/api/native/session', authLimiter, async (req, res) => {
+    const session = await nativeMerchant.authorize(req, true);
+    res.json({ authenticated: true, user: publicUser(session.user), role: session.role, workspace: session.workspace });
+  });
+  app.post('/api/native/merchant-request', authLimiter, async (req, res) => {
+    res.json({ merchant: await nativeMerchant.requestAccess(req) });
+  });
 
   app.post('/api/auth/firebase-session', authLimiter, enforceOrigin, async (req, res, next) => {
     try {
@@ -580,7 +595,7 @@ export function createApp({
     } catch (error) { next(error); }
   });
 
-  app.get('/api/orders', requireAuth, async (req, res, next) => {
+  app.get('/api/orders', requireMerchantAuth, async (req, res, next) => {
     try {
       if (req.auth.role === 'admin') {
         return res.json({ orders: sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace)).map(mapOrder) });
@@ -590,7 +605,7 @@ export function createApp({
     } catch (error) { next(error); }
   });
 
-  app.get('/api/admin/customers', requireAuth, requireAdmin, async (req, res, next) => {
+  app.get('/api/admin/customers', requireMerchantAuth, requireAdmin, async (req, res, next) => {
     try {
       res.json({ customers: sortNewest(await rowsForWorkspace(customersCollection, req.auth.workspace)).map(mapCustomer) });
     } catch (error) { next(error); }
@@ -617,7 +632,7 @@ export function createApp({
     } catch (error) { next(error); }
   });
 
-  app.patch('/api/admin/orders/:id/status', requireAuth, requireAdmin, async (req, res) => {
+  app.patch('/api/admin/orders/:id/status', requireMerchantAuth, requireAdmin, async (req, res) => {
     const allowed = new Set(['Order Placed', 'Packed', 'Out for Delivery', 'Shipped', 'Delivered', 'Cancelled', 'Processing', 'Pending']);
     const status = req.body?.status;
     if (!allowed.has(status)) throw new HttpError(400, 'Invalid order status.');

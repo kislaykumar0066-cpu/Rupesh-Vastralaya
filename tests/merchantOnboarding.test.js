@@ -3,11 +3,13 @@ import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { createMerchantOnboarding } from '../server/merchantOnboarding.js';
+import { createNativeMerchantAuth } from '../server/nativeMerchantAuth.js';
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -31,7 +33,7 @@ function setup() {
 
 function identity(email, uid = 'firebase-user-1', provider = 'google.com') {
   return {
-    decoded: { email, email_verified: true, firebase: {
+    decoded: { uid, auth_time: Math.floor(Date.now() / 1000) - 60, email, email_verified: true, firebase: {
       sign_in_provider: provider,
       identities: { 'google.com': ['google-user-1'] },
     } },
@@ -83,6 +85,10 @@ test('Admin adds a merchant, then the first Google sign-in binds the merchant to
   await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user, true), { status: 403 });
   assert.equal((await add('admin')).status, 403);
   assert.equal((await add('platform-admin', 'owner@example.test')).status, 409);
+  const requested = await onboarding.requestAccess(merchant.decoded, merchant.user);
+  assert.equal(requested.status, 'pending');
+  assert.deepEqual(await onboarding.requestAccess(merchant.decoded, merchant.user), requested);
+  await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user, true), { code: 'MERCHANT_REQUEST_PENDING' });
   const approved = await add('platform-admin', ' MERCHANT@example.test ');
   assert.equal(approved.status, 201);
   const { merchant: approvedMerchant } = await approved.json();
@@ -114,4 +120,39 @@ test('Admin adds a merchant, then the first Google sign-in binds the merchant to
   await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user, true), { status: 403 });
   assert.equal((await (await setSuspended(false)).json()).merchant.status, 'active');
   assert.deepEqual(await onboarding.authorize('merchant', merchant.decoded, merchant.user, true), { ...access, merchantRevision: 2 });
+  await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user, false, { native: true }), { status: 401 });
+  const refreshed = { ...merchant.decoded, auth_time: Math.ceil(Date.now() / 1000) + 1 };
+  assert.deepEqual(await onboarding.authorize('merchant', refreshed, merchant.user, false, { native: true }), { ...access, merchantRevision: 2 });
+});
+
+test('Native bearer authorization verifies Firebase tokens and uses the existing role rules', async () => {
+  const onboarding = setup();
+  const owner = identity('owner@example.test');
+  const merchant = identity('merchant@example.test', 'firebase-merchant');
+  const reject = Object.assign(new Error('Invalid credential'), { code: 'auth/id-token-revoked' });
+  const firebaseAuth = {
+    async verifyIdToken(token, checkRevoked) {
+      assert.equal(checkRevoked, true);
+      if (token === 'owner-firebase-token') return owner.decoded;
+      if (token === 'merchant-firebase-token') return merchant.decoded;
+      throw reject;
+    },
+    async getUser(uid) { return uid === owner.user.uid ? owner.user : merchant.user; },
+  };
+  const native = createNativeMerchantAuth({ firebaseAuth, merchantOnboarding: onboarding, HttpError });
+  const req = (role, token) => ({
+    get(name) {
+      return { 'X-Rupesh-Native-Role': role, Authorization: token ? 'Bearer ' + token : undefined }[name];
+    }
+  });
+  const access = await native.authorize(req('platform-admin', 'owner-firebase-token'), true);
+  assert.equal(access.role, 'platform-admin');
+  assert.equal(access.workspace, null);
+  await assert.rejects(native.authorize(req('merchant', 'owner-firebase-token')), { status: 403 });
+  await assert.rejects(native.authorize(req('platform-admin', 'merchant-firebase-token')), { status: 403 });
+  await assert.rejects(native.authorize(req('platform-admin', 'revoked')), { status: 401 });
+  await assert.rejects(native.authorize(req('platform-admin')), { status: 401 });
+  await assert.rejects(native.authorize(req('customer', 'owner-firebase-token')), { status: 400 });
+  assert.equal((await native.requestAccess(req('merchant', 'merchant-firebase-token'))).status, 'pending');
+  await assert.rejects(native.authorize(req('merchant', 'merchant-firebase-token'), true), { code: 'MERCHANT_REQUEST_PENDING' });
 });

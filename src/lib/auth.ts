@@ -34,7 +34,7 @@ export interface OnboardedMerchant {
   id: string;
   name: string;
   email: string;
-  status: 'active' | 'approved' | 'suspended';
+  status: 'pending' | 'active' | 'approved' | 'suspended';
 }
 
 let csrfToken: string | null = null;
