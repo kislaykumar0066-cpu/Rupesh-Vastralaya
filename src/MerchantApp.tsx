@@ -6,13 +6,15 @@ import { MerchantOnboarding } from './components/dashboard/MerchantOnboarding';
 import { ShopkeeperDashboard } from './components/dashboard/ShopkeeperDashboard';
 import { ShopkeeperProfileSettingsModal } from './components/dashboard/ShopkeeperProfileSettingsModal';
 import { useShop } from './context/ShopContext';
-import { authApi, type MerchantLoginRole } from './lib/auth';
+import { ApiError, authApi, type MerchantLoginRole } from './lib/auth';
 
 export function MerchantApp() {
   const { authStatus, authRole, merchantDataState, completeAuth, logout } = useShop();
   const [loginRole, setLoginRole] = useState<MerchantLoginRole>('merchant');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [canRequest, setCanRequest] = useState(false);
+  const [notice, setNotice] = useState('');
   const signedIn = authRole === 'admin' || authRole === 'platform-admin';
   const loading = authStatus === 'loading' || (authRole === 'admin' && merchantDataState === 'loading');
   const adminSelected = loginRole === 'platform-admin';
@@ -21,10 +23,13 @@ export function MerchantApp() {
     if (busy) return;
     setBusy(true);
     setError('');
+    setCanRequest(false);
+    setNotice('');
     try {
       const session = await authApi.loginToMerchantApp(loginRole);
       completeAuth(session, false);
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'MERCHANT_APPROVAL_REQUIRED') setCanRequest(true);
       const code = cause instanceof Error && 'code' in cause ? cause.code : '';
       if (code === 'auth/popup-blocked') setError('Allow popups for this site, then try Google sign-in again.');
       else if (code === 'auth/popup-closed-by-user') setError('Google sign-in was closed. Try again when you’re ready.');
@@ -34,7 +39,21 @@ export function MerchantApp() {
     }
   }
 
+  async function requestAccess() {
+    setBusy(true);
+    setError('');
+    try {
+      const { merchant } = await authApi.requestMerchantAccess();
+      setNotice(merchant.status === 'pending' ? 'Request sent. An Admin will review it.' : 'This account already has a merchant record. Try signing in.');
+      setCanRequest(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Access request could not be sent.');
+    } finally { setBusy(false); }
+  }
+
   function chooseRole(role: MerchantLoginRole) {
+    setCanRequest(false);
+    setNotice('');
     setLoginRole(role);
     setError('');
   }
@@ -92,6 +111,8 @@ export function MerchantApp() {
                 {busy ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Globe className="h-4 w-4" aria-hidden="true" />}
                 {busy ? 'Signing in…' : 'Continue with Google'}
               </button>
+              {canRequest && <button type="button" disabled={busy} onClick={() => void requestAccess()} className="mt-3 w-full rounded-xl border border-brand-700 px-4 py-3 text-sm font-bold text-brand-700">Request merchant access</button>}
+              {notice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
               {error && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
             </div>
           </section>

@@ -82,7 +82,7 @@ internal fun SearchField(value: String, update: (String) -> Unit, label: String)
 }
 
 @Composable
-internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Boolean, add: () -> Unit) {
+internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Boolean, openOrders: (MerchantRecord) -> Unit, add: () -> Unit) {
     val requests = state.merchants.count { it.status == "pending" }
     val visible = if (pending) state.merchants.filter { it.status == "pending" } else state.merchants
     var search by rememberSaveable { mutableStateOf("") }
@@ -107,6 +107,9 @@ internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Bo
                         Text(merchant.email, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
                     Status(merchant.status)
+                }
+                if (merchant.status == "suspended") TextButton(onClick = { openOrders(merchant) }, enabled = !state.busy) {
+                    Text("Open orders")
                 }
                 TextButton(onClick = { selected = merchant }, enabled = !state.busy) {
                     Text(when (merchant.status) {
@@ -233,7 +236,7 @@ internal fun InventoryScreen(
                     ProductThumb(product.images.firstOrNull(), Modifier.size(53.dp))
                     Column(Modifier.weight(1f)) {
                         Text(product.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(product.category + " · " + money(product.price), style = MaterialTheme.typography.bodyMedium,
+                        Text(product.category + " · " + money(product.price) + if (product.inventory?.kind == "fabric") "/m" else "", style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = { edit(product) }, enabled = !busy) { Icon(Icons.Outlined.Edit, "Edit " + product.name) }
@@ -241,11 +244,11 @@ internal fun InventoryScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Status(when { product.stock == 0 -> "Out of stock"; product.stock <= 12 -> "Low stock"; else -> "In stock" })
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { adjust(product, -1) }, enabled = !busy && product.stock > 0) {
+                        IconButton(onClick = { adjust(product, -1) }, enabled = !busy && product.inventory == null && product.stock > 0) {
                             Icon(Icons.Outlined.KeyboardArrowDown, "Decrease stock for " + product.name)
                         }
-                        Text(product.stock.toString(), fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { adjust(product, 1) }, enabled = !busy && product.stock < 1000000) {
+                        Text(if (product.inventory?.kind == "fabric") metres(product.stock) else product.stock.toString(), fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { adjust(product, 1) }, enabled = !busy && product.inventory == null && product.stock < 1000000) {
                             Icon(Icons.Outlined.Add, "Increase stock for " + product.name)
                         }
                     }

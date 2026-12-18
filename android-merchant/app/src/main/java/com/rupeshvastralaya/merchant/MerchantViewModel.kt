@@ -19,6 +19,7 @@ data class MerchantUi(
     val session: MerchantSession? = null,
     val workspace: Workspace = Workspace(),
     val merchants: List<MerchantRecord> = emptyList(),
+    val suspendedOrders: List<MerchantOrder> = emptyList(),
     val loaded: Boolean = false,
     val requestAvailable: Boolean = false,
     val error: String? = null,
@@ -75,6 +76,20 @@ class MerchantViewModel(private val gateway: MerchantGateway) : ViewModel() {
     fun changeAccess(record: MerchantRecord, suspended: Boolean) = perform {
         changeMerchant(gateway.merchantAccess(record.id, suspended))
         notify(if (suspended) "Access suspended" else "Access restored")
+    }
+
+    fun loadSuspendedOrders(id: String) = perform {
+        state.update { it.copy(suspendedOrders = emptyList()) }
+        val orders = gateway.suspendedOrders(id)
+        state.update { it.copy(suspendedOrders = orders) }
+    }
+
+    fun resolveSuspendedOrder(merchantId: String, orderId: String, action: String, reason: String) = perform {
+        val updated = gateway.resolveSuspendedOrder(merchantId, orderId, action, reason)
+        state.update { current -> current.copy(suspendedOrders = current.suspendedOrders.map {
+            if (it.id == updated.id) updated else it
+        }.filterNot { it.status in listOf("Cancelled", "Delivered") }) }
+        notify("Order updated")
     }
 
     fun saveProduct(product: Product, previousStock: Int?, completed: () -> Unit) = perform {

@@ -42,7 +42,9 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { Product, ProductCategory, OrderStatus, ShopkeeperSubscription } from '../../types';
+import { InventoryFields } from './InventoryFields';
+import { actionsFor, cutMetres } from '../../lib/marketplace';
+import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
 import { authApi } from '../../lib/auth';
 
 /**
@@ -364,6 +366,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   
   // Modals
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
+  const [newInventory, setNewInventory] = useState<Inventory>();
+  const [newPublication, setNewPublication] = useState<'published' | 'draft'>('published');
+  const [editingTyped, setEditingTyped] = useState(false);
   const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
 
   // Add Product Image Upload & AI Studio Enhancement State
@@ -383,8 +388,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     price: 1999,
     originalPrice: 3999,
     discountPercent: 50,
-    stockCount: 15,
-    sizes: 'M, L, XL',
+    stockCount: 0,
+    sizes: '',
     fabric: 'Pure Silk Blend',
     occasion: 'Wedding & Festive',
     careInstructions: 'Dry Clean Only',
@@ -495,8 +500,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       price: 1999,
       originalPrice: 3999,
       discountPercent: 50,
-      stockCount: 15,
-      sizes: 'M, L, XL',
+      stockCount: 0,
+      sizes: '',
       fabric: 'Pure Silk Blend',
       occasion: 'Wedding & Festive',
       careInstructions: 'Dry Clean Only',
@@ -504,6 +509,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       colorName: 'Royal Blue',
       colorHex: '#1e3a8a',
     });
+    setNewInventory(undefined);
+    setNewPublication('published');
     setUploadedFileName('');
     setRawUploadedImage('');
     setPreviewImage('');
@@ -541,7 +548,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       inStock: Number(newProductForm.stockCount) > 0,
       stockCount: Number(newProductForm.stockCount),
       sizes: sizesArray.length ? sizesArray : ['Free Size'],
-      colors: [{ name: newProductForm.colorName, hex: newProductForm.colorHex }],
+      colors: newProductForm.colorName.trim() ? [{ name: newProductForm.colorName, hex: newProductForm.colorHex }] : [],
+      inventory: newInventory,
+      publication: newPublication,
       description: newProductForm.description,
       features: [],
       fabric: newProductForm.fabric,
@@ -575,7 +584,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       price,
       originalPrice,
       discountPercent: discount > 0 ? discount : 0,
-      ...(editingProduct.stockCount !== editingProduct.expectedStockCount && {
+      inventory: editingProduct.inventory,
+      publication: editingProduct.publication,
+      expectedRevision: editingProduct.stockRevision ?? 0,
+      ...(!editingProduct.inventory && editingProduct.stockCount !== editingProduct.expectedStockCount && {
         stockCount: editingProduct.stockCount,
         expectedStockCount: editingProduct.expectedStockCount,
       }),
@@ -1282,7 +1294,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
 
                       {/* Stock Count */}
                       <td className="py-3 px-3">
-                        <span className="font-bold text-slate-800">{p.stockCount} units</span>
+                        <span className="font-bold text-slate-800">{p.inventory?.kind === 'fabric' ? cutMetres(p.stockCount) : p.stockCount + ' pcs'} · {p.publication === 'draft' ? 'Draft' : 'Published'}</span>
                       </td>
 
                       {/* Status */}
@@ -1302,7 +1314,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => setEditingProduct({ ...p, expectedStockCount: p.stockCount })}
+                            onClick={() => { setEditingTyped(Boolean(p.inventory)); setEditingProduct({ ...p, expectedStockCount: p.stockCount }); }}
                             className="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
                             title="Edit Product"
                           >
@@ -1391,7 +1403,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                         <span className="text-[11px] text-slate-600 font-medium">Stock:</span>
                         <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden shadow-xs">
                           <button
-                            disabled={stockSavingId !== null || p.stockCount === 0}
+                            disabled={Boolean(p.inventory) || stockSavingId !== null || p.stockCount === 0}
                             onClick={() => adjustStock(p.id, -1)}
                             className="px-2.5 py-0.5 hover:bg-slate-100 text-slate-700 font-bold"
                           >
@@ -1401,7 +1413,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                             {p.stockCount}
                           </span>
                           <button
-                            disabled={stockSavingId !== null}
+                            disabled={Boolean(p.inventory) || stockSavingId !== null}
                             onClick={() => adjustStock(p.id, 1)}
                             className="px-2.5 py-0.5 hover:bg-slate-100 text-slate-700 font-bold"
                           >
@@ -1514,8 +1526,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-500 font-medium">Status:</span>
                         <select
-                          value={o.orderStatus}
-                          onChange={(e) => updateOrderStatus(o.id, e.target.value as OrderStatus)}
+                          value=""
+                          aria-label="Order action"
+                          onChange={(e) => { if (e.target.value) void updateOrderStatus(o.id, e.target.value as OrderAction); }}
                           className={`px-3 py-1.5 rounded-xl font-bold text-xs border focus:outline-none cursor-pointer ${
                             o.orderStatus === 'Delivered'
                               ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -1528,14 +1541,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                               : 'bg-amber-100 text-amber-800 border-amber-300'
                           }`}
                         >
-                          <option value="Order Placed">Order Placed</option>
-                          <option value="Packed">Packed</option>
-                          <option value="Out for Delivery">Out for Delivery</option>
-                          <option value="Shipped">Shipped</option>
-                          <option value="Delivered">Delivered</option>
-                          <option value="Processing">Processing</option>
-                          <option value="Pending">Pending</option>
-                          <option value="Cancelled">Cancelled</option>
+                          <option value="">{o.orderStatus}{o.cutState ? ' · ' + o.cutState : ''}</option>
+                          {actionsFor(o).map((action) => <option key={action} value={action}>{action}</option>)}
                         </select>
                       </div>
                     </div>
@@ -2017,6 +2024,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleAddProductSubmit} className="space-y-4 text-xs">
+              <InventoryFields value={newInventory} onChange={setNewInventory} />
+              <label className="block font-bold">Visibility
+                <select className="ml-2 rounded-lg border p-2" value={newPublication} onChange={(e) => setNewPublication(e.target.value as 'draft' | 'published')}>
+                  <option value="published">Save and publish to Explorer</option><option value="draft">Save private draft</option>
+                </select>
+              </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
                   <label className="font-bold text-slate-700 block mb-1">Product Title</label>
@@ -2082,6 +2095,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   <input
                     type="number"
                     required
+                    disabled={Boolean(newInventory)}
                     value={newProductForm.stockCount}
                     onChange={(e) => setNewProductForm({ ...newProductForm, stockCount: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
@@ -2320,6 +2334,13 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
+              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} onChange={(inventory) => setEditingProduct({ ...editingProduct, inventory })} />
+              <label className="block font-bold">Visibility
+                <select className="ml-2 rounded-lg border p-2" value={editingProduct.publication || 'draft'}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, publication: e.target.value as 'draft' | 'published' })}>
+                  <option value="published">Published in Explorer</option><option value="draft">Private draft</option>
+                </select>
+              </label>
               <div>
                 <label className="font-bold text-slate-700 block mb-1">Product Title</label>
                 <input
@@ -2359,6 +2380,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   <input
                     type="number"
                     required
+                    disabled={Boolean(editingProduct.inventory)}
                     value={editingProduct.stockCount}
                     onChange={(e) => setEditingProduct({ ...editingProduct, stockCount: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"

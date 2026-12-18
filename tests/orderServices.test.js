@@ -157,3 +157,114 @@ test('Sheets retries retain the same event ID and cannot send simultaneously', a
   assert.equal((await sheets.attempt(order.id)).sheets_status, 'synced');
   assert.deepEqual(sent, [order.id, order.id]);
 });
+
+
+async function marketplaceFixture() {
+  const firestore = firestoreFixture();
+  let suspended = false;
+  const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts: [] });
+  const service = createOrderService({
+    firestore, merchantWorkspace, HttpError, marketplaceEnabled: true, sheetsEnabled: true,
+    async requireActive(workspace) {
+      if (workspace === 'seller-a' && suspended) throw new HttpError(403, 'Suspended');
+    },
+    async requireSuspended(id) {
+      if (suspended && id === 'roster-a') return { workspace: 'seller-a' };
+      throw new HttpError(404, 'Suspended workspace not found.');
+    },
+  });
+  const fixtures = new Map();
+  const express = {
+    get() {}, patch() {}, delete() {},
+    post(path, ...handlers) { fixtures.set(path, handlers.at(-1)); },
+  };
+  const noop = () => {};
+  merchantWorkspace.mount(express, { productBody: noop, requireAuth: noop, requireAdmin: noop });
+  const add = (workspace, body) => new Promise((resolve, reject) => fixtures.get('/api/merchant/products')({
+    auth: { workspace }, body: { name: 'Blue cotton', category: 'Ladies Wear', stockCount: 0, price: 320, publication: 'published', ...body },
+  }, { status() { return this; }, json: resolve }, reject));
+  await merchantWorkspace.settings.doc('seller-a').set({ storeName: 'Shop A', deliveryPincodes: ['844102'] });
+  await merchantWorkspace.settings.doc('seller-b').set({ storeName: 'Shop B', deliveryPincodes: ['844102'] });
+  const fabric = await add('seller-a', {
+    inventory: { kind: 'fabric', minCutCm: 100, stepCm: 25, rolls: [
+      { id: 'roll-one', label: 'Roll 1', color: 'Blue', availableCm: 200 },
+      { id: 'roll-two', label: 'Roll 2', color: 'Blue', availableCm: 150 },
+    ] },
+  });
+  const shirt = await add('seller-b', {
+    name: 'Shirt', inventory: { kind: 'variants', variants: [
+      { id: 'm-blue', size: 'M', color: 'Blue', available: 1 },
+      { id: 'l-blue', size: 'L', color: 'Blue', available: 2 },
+    ] },
+  });
+  const placeCut = (lengthCm, overrides = {}, buyer = user, key = randomUUID()) =>
+    service.placeOrder({ user: buyer, key, input: checkout({
+      sellerId: 'seller-a', expectedTotalPaise: 320 * lengthCm,
+      items: [{ productId: fabric.product.id, quantity: 1, selectedColor: 'Blue', cutLengthCm: lengthCm }],
+      ...overrides,
+    }) });
+  return { service, firestore, add, merchantWorkspace, placeCut, fabric, shirt, suspend: () => { suspended = true; } };
+}
+
+test('public catalog omits drafts and exposes the longest cut instead of internal rolls', async () => {
+  const { merchantWorkspace, add } = await marketplaceFixture();
+  await add('seller-a', { name: 'Private draft', publication: 'draft' });
+  const [product, ...rest] = await merchantWorkspace.publicProducts('seller-a', 'Fallback');
+  assert.equal(rest.length, 0);
+  assert.equal(product.sellerName, 'Shop A');
+  assert.equal(product.inventory.rolls, undefined);
+  assert.deepEqual(product.inventory.limits, [{ color: 'Blue', maxCm: 200 }]);
+  assert.equal(product.stockCount, 200);
+});
+
+test('fabric checkout respects PIN codes, cut increments, one roll, and last-length concurrency', async () => {
+  const { service, placeCut, merchantWorkspace } = await marketplaceFixture();
+  await assert.rejects(placeCut(250), { status: 409 });
+  await assert.rejects(placeCut(171), { status: 409 });
+  await assert.rejects(placeCut(175, { address: { ...checkout().address, pincode: '110001' } }), { status: 409 });
+  const key = randomUUID();
+  const attempts = await Promise.allSettled([placeCut(175, {}, user, key), placeCut(175, {}, { ...user, uid: 'buyer-b' })]);
+  assert.equal(attempts[0].status, 'fulfilled');
+  assert.equal(attempts[1].status, 'rejected');
+  const { order } = attempts[0].value;
+  assert.equal(order.items[0].lineTotalPaise, 56000);
+  assert.equal(order.items[0].stockRowId, 'roll-one');
+  assert.equal(order.sheets_status, 'disabled');
+  assert.equal(order.receipt.storeName, 'Shop A');
+  assert.equal((await placeCut(175, {}, user, key)).created, false);
+  assert.equal((await merchantWorkspace.readProducts('seller-a'))[0].inventory.rolls[0].availableCm, 25);
+  await assert.rejects(service.findCheckout('buyer-b', key), { status: 404 });
+  await assert.rejects(service.updateStatus(order.id, 'Packed', 'seller-a'), { status: 409 });
+  const started = await service.updateStatus(order.id, 'Start cutting', 'seller-a');
+  assert.equal(started.cut_state, 'cutting');
+  await assert.rejects(service.updateStatus(order.id, 'Cancelled', 'seller-a'), { status: 409 });
+});
+
+test('Admin can resolve only the suspended seller order and a cut stays out of the original roll', async () => {
+  const { service, firestore, suspend, placeCut, merchantWorkspace, shirt } = await marketplaceFixture();
+  const { order } = await placeCut(175);
+  const other = await service.placeOrder({ user, key: randomUUID(), input: checkout({
+    sellerId: 'seller-b', expectedTotalPaise: 32000,
+    items: [{ productId: shirt.product.id, quantity: 1, selectedSize: 'M', selectedColor: 'Blue' }],
+  }) });
+  const admin = { merchantId: 'roster-a', uid: 'admin-one', actionId: 'audit-one', reason: 'Confirmed by phone' };
+  await assert.rejects(service.updateStatus(order.id, 'Cancelled', null, admin), { status: 404 });
+  await service.updateStatus(order.id, 'Start cutting', 'seller-a');
+  suspend();
+  await assert.rejects(placeCut(100), { status: 403 });
+  await assert.rejects(service.updateStatus(order.id, 'Confirm cut', 'seller-a'), { status: 403 });
+  await assert.rejects(service.updateStatus(other.order.id, 'Cancelled', null, admin), { status: 404 });
+  await service.updateStatus(order.id, 'Confirm cut', null, admin);
+  await service.updateStatus(order.id, 'Cancelled', null, { ...admin, actionId: 'audit-two' });
+  assert.equal((await merchantWorkspace.readProducts('seller-a'))[0].inventory.rolls[0].availableCm, 25);
+  assert.deepEqual((await merchantWorkspace.readProducts('seller-b'))[0].inventory.variants.map((row) => row.available), [0, 2]);
+  assert.equal((await firestore.collection('order_admin_actions').doc('audit-two').get()).data().admin_uid, 'admin-one');
+});
+
+test('cancellation releases the reserved continuous length once before cutting', async () => {
+  const { service, merchantWorkspace, placeCut } = await marketplaceFixture();
+  const { order } = await placeCut(175);
+  await Promise.all([service.updateStatus(order.id, 'Cancelled', 'seller-a'), service.updateStatus(order.id, 'Cancelled', 'seller-a')]);
+  const [product] = await merchantWorkspace.readProducts('seller-a');
+  assert.deepEqual(product.inventory.rolls.map((roll) => roll.availableCm), [200, 150]);
+});

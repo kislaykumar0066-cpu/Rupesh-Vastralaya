@@ -1,3 +1,4 @@
+import { cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
@@ -25,8 +26,8 @@ export const CheckoutModal: React.FC = () => {
   const { 
     isCheckoutOpen, 
     setIsCheckoutOpen, 
-    cart, 
-    cartTotal, 
+    cart: allItems,
+    checkoutSellerId,
     placeOrder, 
     placedOrderSuccess, 
     setPlacedOrderSuccess,
@@ -73,7 +74,11 @@ export const CheckoutModal: React.FC = () => {
 
   if (!isCheckoutOpen && !placedOrderSuccess) return null;
 
-  const discountAmount = couponApplied && cartTotal >= 2000 ? 200 : 0;
+  const cart = allItems.filter((item) => sellerIdOf(item.product) === checkoutSellerId);
+  const cartTotal = cart.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
+  const primaryShop = checkoutSellerId === PRIMARY_SHOP;
+  const seller = cart[0] ? sellerNameOf(cart[0].product) : 'Seller';
+  const discountAmount = primaryShop && couponApplied && cartTotal >= 2000 ? 200 : 0;
   const finalPayable = Math.max(0, cartTotal - discountAmount);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -109,7 +114,7 @@ export const CheckoutModal: React.FC = () => {
         customerPhone: formData.phone.trim(),
         address,
         paymentMethod: 'Cash on Delivery (Pay when delivered)',
-        couponCode: couponApplied ? couponCode.trim() : '',
+        couponCode: primaryShop && couponApplied ? couponCode.trim() : '',
         expectedTotalPaise: Math.round(finalPayable * 100),
       });
       if (saveAddressOptIn) {
@@ -251,7 +256,7 @@ export const CheckoutModal: React.FC = () => {
                 <span>1. Delivery Address</span>
               </div>
               <span className="text-[11px] font-normal text-slate-500">
-                Doorstep delivery in Hajipur &amp; Vaishali
+                {seller} · Cash on delivery
               </span>
             </div>
 
@@ -429,17 +434,17 @@ export const CheckoutModal: React.FC = () => {
                     <img src={item.product.images[0]} alt={item.product.name} className="w-10 h-12 object-cover rounded shadow-xs" />
                     <div className="flex-1 min-w-0 text-xs">
                       <p className="font-bold text-slate-800 truncate">{item.product.name}</p>
-                      <p className="text-[10px] text-slate-500">Qty: {item.quantity} &bull; Size: {item.selectedSize}</p>
+                      <p className="text-[10px] text-slate-500">{item.cutLengthCm === undefined ? item.quantity + ' ×' : cutMetres(item.cutLengthCm)} {selectionLabel(item.selectedSize, item.selectedColor)}</p>
                     </div>
                     <span className="text-xs font-black text-slate-900">
-                      ₹{(item.product.price * item.quantity).toLocaleString('en-IN')}
+                      ₹{(cartLinePaise(item) / 100).toLocaleString('en-IN')}
                     </span>
                   </div>
                 ))}
               </div>
 
               {/* Coupon Box */}
-              <div className="pt-2 border-t border-slate-200">
+              {primaryShop && <div className="pt-2 border-t border-slate-200">
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -463,6 +468,7 @@ export const CheckoutModal: React.FC = () => {
                 )}
               </div>
 
+              }
               {/* Final Totals Breakdown */}
               <div className="pt-3 border-t border-slate-200 space-y-1.5 text-xs text-slate-600">
                 <div className="flex justify-between">
@@ -476,8 +482,8 @@ export const CheckoutModal: React.FC = () => {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Hajipur Doorstep Delivery</span>
-                  <span className="text-emerald-600 font-bold">FREE</span>
+                  <span>Delivery</span>
+                  <span className="font-bold">By {seller}</span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between text-base font-black text-slate-900">
                   <span>Total Amount to Pay</span>
@@ -490,7 +496,7 @@ export const CheckoutModal: React.FC = () => {
             <div className="space-y-2 pt-2">
               <button
                 type="submit"
-                disabled={isSubmittingOrder}
+                disabled={isSubmittingOrder || !cart.length || cart.some((item) => item.unavailable)}
                 className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 text-sm cursor-pointer disabled:bg-slate-400"
               >
                 {isSubmittingOrder ? (
@@ -508,7 +514,7 @@ export const CheckoutModal: React.FC = () => {
 
               <div className="flex items-center justify-center gap-1.5 text-[10px] text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Zero Risk: Pay only upon safe delivery at Shubhai Chowk / Hajipur</span>
+                <span>Pay on delivery. Delivery PIN codes depend on the seller.</span>
               </div>
             </div>
 
