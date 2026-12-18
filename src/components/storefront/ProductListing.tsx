@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Filter, SlidersHorizontal, ArrowUpDown, X, Search, Sparkles } from 'lucide-react';
 import { useShop, CategoryNavFilter } from '../../context/ShopContext';
 import { Product, ProductCategory } from '../../types';
+import { sellerNameOf } from '../../lib/marketplace';
 import { ProductCard } from './ProductCard';
 
 const matchesCategoryFilter = (
@@ -89,11 +90,14 @@ export const ProductListing: React.FC = () => {
     setSelectedSubcategory,
     searchQuery,
     setSearchQuery,
+    setSelectedProduct,
   } = useShop();
 
   const [priceFilter, setPriceFilter] = useState<'all' | 'under1500' | '1500to3000' | '3000to6000' | 'above6000'>('all');
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<'popularity' | 'priceLow' | 'priceHigh' | 'rating' | 'discount'>('popularity');
+  const [sortBy, setSortBy] = useState<'popularity' | 'priceLow' | 'priceHigh' | 'rating' | 'discount' | 'newest'>('newest');
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [limit, setLimit] = useState(24);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Available subcategories based on category
@@ -127,7 +131,7 @@ export const ProductListing: React.FC = () => {
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
           const match =
-            p.name.toLowerCase().includes(q) ||
+            p.name.toLowerCase().includes(q) || sellerNameOf(p).toLowerCase().includes(q) ||
             p.category.toLowerCase().includes(q) ||
             p.subcategory.toLowerCase().includes(q) ||
             p.fabric.toLowerCase().includes(q) ||
@@ -137,6 +141,7 @@ export const ProductListing: React.FC = () => {
         return true;
       })
       .sort((a, b) => {
+        if (sortBy === 'newest') return (b.publishedAt || '').localeCompare(a.publishedAt || '');
         if (sortBy === 'priceLow') return a.price - b.price;
         if (sortBy === 'priceHigh') return b.price - a.price;
         if (sortBy === 'rating') return b.rating - a.rating;
@@ -206,6 +211,7 @@ export const ProductListing: React.FC = () => {
                 aria-label="Sort garments"
                 className="min-w-0 bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
               >
+                <option value="newest">Newest listings</option>
                 <option value="popularity">Popularity (Most Reviewed)</option>
                 <option value="priceLow">Price: Low to High</option>
                 <option value="priceHigh">Price: High to Low</option>
@@ -214,6 +220,7 @@ export const ProductListing: React.FC = () => {
               </select>
             </div>
 
+            <button type="button" onClick={() => setLayout(layout === 'grid' ? 'list' : 'grid')} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">{layout === 'grid' ? 'List view' : 'Grid view'}</button>
             {/* Reset Filters button */}
             {hasActiveFilters && (
               <button
@@ -395,11 +402,19 @@ export const ProductListing: React.FC = () => {
           {/* Product Grid Area */}
           <div className="min-w-0 lg:col-span-9">
             {filteredProducts.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3">
-                {filteredProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} />
-                ))}
-              </div>
+              <>
+                <div className={layout === 'grid' ? 'grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3' : 'space-y-2'}>
+                  {filteredProducts.slice(0, limit).map((product) => layout === 'grid'
+                    ? <ProductCard key={product.id} product={product} />
+                    : <button key={product.id} type="button" onClick={() => setSelectedProduct(product)}
+                        className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left">
+                        {product.images[0] && <img alt="" loading="lazy" src={product.images[0]} className="h-14 w-12 shrink-0 rounded-md object-cover" />}
+                        <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{product.name}</span><span className="text-xs text-slate-600">{sellerNameOf(product)}</span></span>
+                        <span className="text-right text-sm font-semibold">₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}{!product.inStock && <span className="block text-xs text-rose-700">Sold out</span>}</span>
+                      </button>)}
+                </div>
+                {limit < filteredProducts.length && <button type="button" className="mx-auto mt-5 block rounded-xl border border-brand-700 px-4 py-3 text-sm font-bold text-brand-700" onClick={() => setLimit(limit + 24)}>Show more products</button>}
+              </>
             ) : (
               <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
                 <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">

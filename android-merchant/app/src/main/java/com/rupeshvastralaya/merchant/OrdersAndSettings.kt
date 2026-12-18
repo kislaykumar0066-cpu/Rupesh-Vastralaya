@@ -75,16 +75,17 @@ internal fun OrderDetail(order: MerchantOrder, settings: StoreSettings, busy: Bo
     var editing by remember { mutableStateOf(false) }
     var selected by remember(order.status) { mutableStateOf(order.status) }
     val context = LocalContext.current
-    val editable = order.status !in listOf("Cancelled", "Delivered")
+    val editable = order.availableActions().isNotEmpty()
     Page {
         item { ScreenHeading(order.number.ifBlank { "Order details" }, order.date) }
         item {
             Panel {
                 Status(order.status)
+                if (order.cutState.isNotBlank()) DetailLine("Fabric", order.cutState)
                 DetailLine("Payment", listOf(order.payment, order.paymentStatus).filter(String::isNotBlank).distinct().joinToString(" · "))
                 DetailLine("Total", money(order.total))
                 if (order.discount > 0) DetailLine("Discount", money(order.discount))
-                if (editable) Button(onClick = { editing = true }, enabled = !busy) { Text("Update order status") }
+                if (editable) Button(onClick = { selected = ""; editing = true }, enabled = !busy) { Text("Update order status") }
             }
         }
         item {
@@ -101,7 +102,8 @@ internal fun OrderDetail(order: MerchantOrder, settings: StoreSettings, busy: Bo
                 Text("Items", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (order.items.isEmpty()) Text("Item details are unavailable.")
                 order.items.forEach { line ->
-                    DetailLine(line.name + " × " + line.quantity, money(line.price * line.quantity))
+                    DetailLine(line.name + " · " + line.measure, money(line.amount))
+                    if (line.rollLabel.isNotBlank()) Text("Roll " + line.rollLabel, style = MaterialTheme.typography.bodySmall)
                     if (line.variant.isNotBlank()) Text(line.variant, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -109,10 +111,10 @@ internal fun OrderDetail(order: MerchantOrder, settings: StoreSettings, busy: Bo
         item {
             OutlinedButton(onClick = {
                 val summary = buildString {
-                    appendLine(settings.storeName.ifBlank { "Rupesh Merchant" })
+                    appendLine(order.shopName.ifBlank { settings.storeName.ifBlank { "Rupesh Merchant" } })
                     appendLine("Order " + order.number)
                     appendLine(order.date)
-                    order.items.forEach { appendLine(it.name + " × " + it.quantity + "   " + money(it.price * it.quantity)) }
+                    order.items.forEach { appendLine(it.name + " · " + it.measure + "   " + money(it.amount)) }
                     appendLine("Total " + money(order.total))
                     appendLine(order.payment)
                     append(order.status)
@@ -127,8 +129,7 @@ internal fun OrderDetail(order: MerchantOrder, settings: StoreSettings, busy: Bo
         }
     }
     if (editing) {
-        val dispatched = listOf("Shipped", "Out for Delivery", "Delivered")
-        val options = if (order.status in dispatched) dispatched else orderStatuses
+        val options = order.availableActions()
         AlertDialog(onDismissRequest = { editing = false }, title = { Text("Update order status") },
             text = {
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
@@ -140,7 +141,7 @@ internal fun OrderDetail(order: MerchantOrder, settings: StoreSettings, busy: Bo
                     }
                 }
             }, confirmButton = {
-                Button(onClick = { editing = false; change(order, selected) }, enabled = selected != order.status && !busy) {
+                Button(onClick = { editing = false; change(order, selected) }, enabled = selected in options && !busy) {
                     Text(if (selected == "Cancelled") "Cancel order" else "Save status")
                 }
             }, dismissButton = { TextButton(onClick = { editing = false }) { Text("Back") } })
@@ -236,6 +237,7 @@ internal fun StoreSettingsForm(current: StoreSettings, busy: Boolean, save: (Sto
     var city by rememberSaveable(current.city) { mutableStateOf(current.city) }
     var region by rememberSaveable(current.state) { mutableStateOf(current.state) }
     var postal by rememberSaveable(current.pincode) { mutableStateOf(current.pincode) }
+    var delivery by rememberSaveable(current.deliveryPincodes) { mutableStateOf(current.deliveryPincodes.joinToString(", ")) }
     Page {
         item { ScreenHeading("Store profile", "These details appear on your order summaries.") }
         item {
@@ -248,10 +250,47 @@ internal fun StoreSettingsForm(current: StoreSettings, busy: Boolean, save: (Sto
                 MerchantField("City", city) { city = it.take(240) }
                 MerchantField("State", region) { region = it.take(240) }
                 MerchantField("PIN code", postal, keyboard = KeyboardType.Number) { postal = it.take(15) }
+                MerchantField("Delivery PIN codes, separated by commas", delivery, lines = 2) { delivery = it.take(850) }
                 Button(onClick = { save(StoreSettings(store.trim(), email.trim(), mobile.trim(), gst.trim(), address.trim(),
-                    city.trim(), region.trim(), postal.trim())) }, enabled = !busy) {
+                    city.trim(), region.trim(), postal.trim(), delivery.split(",").map(String::trim).filter(String::isNotBlank))) }, enabled = !busy) {
                     Text("Save store settings")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SuspendedOrderScreen(merchant: MerchantRecord, orders: List<MerchantOrder>, busy: Boolean,
+    save: (String, String, String) -> Unit) {
+    var orderId by rememberSaveable { mutableStateOf("") }
+    var action by rememberSaveable { mutableStateOf("") }
+    var reason by rememberSaveable { mutableStateOf("") }
+    val order = orders.find { it.id == orderId }
+    Page {
+        item { ScreenHeading("Open orders", merchant.name) }
+        if (orders.isEmpty()) item { Text(if (busy) "Loading open orders…" else "No open orders for this shop.") }
+        orders.forEach { entry ->
+            item(key = entry.id) { Panel(onClick = { orderId = entry.id; action = ""; reason = "" }) {
+                Text(entry.number, style = MaterialTheme.typography.titleMedium)
+                Status(entry.status)
+            } }
+        }
+        if (order != null) item {
+            Panel {
+                Text(order.customer + " · " + order.phone)
+                Text(order.address)
+                order.items.forEach { line ->
+                    Text(line.name + " · " + line.measure + if (line.rollLabel.isBlank()) "" else " · " + line.rollLabel)
+                }
+                order.availableActions().forEach { option ->
+                    OutlinedButton(onClick = { action = option }, enabled = !busy) {
+                        Text(if (action == option) "Selected: " + option else option)
+                    }
+                }
+                MerchantField("Reason for action", reason, lines = 2) { reason = it.take(500) }
+                Button(onClick = { save(order.id, action, reason.trim()); action = ""; reason = "" },
+                    enabled = !busy && action.isNotBlank() && reason.trim().length >= 5) { Text("Apply action") }
             }
         }
     }

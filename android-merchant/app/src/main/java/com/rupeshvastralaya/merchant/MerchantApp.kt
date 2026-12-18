@@ -250,8 +250,18 @@ private fun WorkspaceShell(state: MerchantUi, session: MerchantSession, model: M
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (admin) {
-                                composable("approvals") { AdminBoard(state, model, true) { nav.navigate("invite") } }
-                                composable("directory") { AdminBoard(state, model, false) { nav.navigate("invite") } }
+                                composable("approvals") { AdminBoard(state, model, true, {}) { nav.navigate("invite") } }
+                                composable("directory") { AdminBoard(state, model, false, { nav.navigate("suspended/" + it.id) }) { nav.navigate("invite") } }
+                                composable("suspended/{id}") { entry ->
+                                    val id = entry.arguments?.getString("id").orEmpty()
+                                    val merchant = state.merchants.find { it.id == id && it.status == "suspended" }
+                                    if (merchant != null) {
+                                        LaunchedEffect(id) { model.loadSuspendedOrders(id) }
+                                        SuspendedOrderScreen(merchant, state.suspendedOrders, state.busy) { orderId, action, reason ->
+                                            model.resolveSuspendedOrder(id, orderId, action, reason)
+                                        }
+                                    }
+                                }
                                 composable("invite") { ApproveForm(state.busy) { name, email ->
                                     model.approve(name, email) { nav.popBackStack() }
                                 } }

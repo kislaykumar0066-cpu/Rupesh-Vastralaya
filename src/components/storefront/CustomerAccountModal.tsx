@@ -1,3 +1,4 @@
+import { cutMetres, selectionLabel } from '../../lib/marketplace';
 import React, { useState } from 'react';
 import { 
   X, 
@@ -334,11 +335,11 @@ export const CustomerAccountModal: React.FC = () => {
                                   <div className="flex-1 min-w-0">
                                     <p className="font-bold text-slate-900 truncate">{item.productName}</p>
                                     <p className="text-[11px] text-slate-500">
-                                      Size: {item.selectedSize} &bull; Color: {item.selectedColor} &bull; Qty: {item.quantity}
+                                      {selectionLabel(item.selectedSize, item.selectedColor)} · {item.cutLengthCm === undefined ? item.quantity + ' pcs' : cutMetres(item.cutLengthCm)}
                                     </p>
                                   </div>
                                   <span className="font-bold text-slate-900 shrink-0">
-                                    ₹{(item.price * item.quantity).toLocaleString('en-IN')}
+                                    ₹{(item.lineTotalPaise === undefined ? item.price * item.quantity : item.lineTotalPaise / 100).toLocaleString('en-IN')}
                                   </span>
                                 </div>
                               ))}

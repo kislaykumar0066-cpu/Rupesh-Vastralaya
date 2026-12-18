@@ -8,7 +8,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import type { Customer, MerchantProductEdit, Order, OrderStatus, Product, StoreSettings } from '../types';
+import type { Customer, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
 import { auth, googleProvider } from './firebase';
 import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
 
@@ -38,24 +38,24 @@ export interface OnboardedMerchant {
 }
 
 let csrfToken: string | null = null;
-const CHECKOUT_KEY = 'rv_checkout_request';
-let checkoutKey: string | null = null;
+const checkoutKeys = new Map<string, string>();
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
-function activeCheckoutKey() {
-  if (checkoutKey) return checkoutKey;
-  try { checkoutKey = sessionStorage.getItem(CHECKOUT_KEY); } catch {}
-  if (!checkoutKey || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(checkoutKey)) checkoutKey = crypto.randomUUID();
-  try { sessionStorage.setItem(CHECKOUT_KEY, checkoutKey); } catch {}
-  return checkoutKey;
+async function checkoutSlot(body: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  return 'rv_checkout_' + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function completeCheckoutAttempt() {
-  checkoutKey = null;
-  try { sessionStorage.removeItem(CHECKOUT_KEY); } catch {}
+function activeCheckoutKey(slot: string) {
+  let key = checkoutKeys.get(slot);
+  try { key ||= sessionStorage.getItem(slot) || undefined; } catch {}
+  if (!key || !/^[a-f0-9-]{36}$/i.test(key)) key = crypto.randomUUID();
+  checkoutKeys.set(slot, key);
+  try { sessionStorage.setItem(slot, key); } catch {}
+  return key;
 }
 
 const apiRequest = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
@@ -183,6 +183,27 @@ export const authApi = {
     return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, role);
   },
 
+  async requestMerchantAccess() {
+    try {
+      const { user } = await signInWithPopup(auth, googleProvider);
+      return await apiRequest<{ merchant: OnboardedMerchant }>('/api/auth/merchant-request', {
+        method: 'POST', body: JSON.stringify({ idToken: await user.getIdToken(true) }),
+      });
+    } finally {
+      await signOut(auth).catch(() => {});
+    }
+  },
+
+  suspendedOrders(merchantId: string) {
+    return apiRequest<{ orders: Order[] }>('/api/platform/merchants/' + encodeURIComponent(merchantId) + '/orders');
+  },
+
+  resolveSuspendedOrder(merchantId: string, orderId: string, status: OrderAction, reason: string) {
+    return apiRequest<{ order: Order }>('/api/platform/merchants/' + encodeURIComponent(merchantId) + '/orders/' + encodeURIComponent(orderId), {
+      method: 'PATCH', body: JSON.stringify({ status, reason }),
+    });
+  },
+
   async recoverPassword(email: string) {
     try {
       await sendPasswordResetEmail(auth, email.trim().toLowerCase(), actionSettings('password-reset'));
@@ -270,7 +291,7 @@ export const authApi = {
     return apiRequest<{ ok: boolean }>('/api/admin/sheets/test', { method: 'POST', body: '{}' });
   },
 
-  async updateOrderStatus(id: string, status: OrderStatus) {
+  async updateOrderStatus(id: string, status: OrderAction) {
     return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/status', {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -289,19 +310,20 @@ export const authApi = {
     customerName: string;
     customerPhone: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
-    items: Array<{ productId: string; quantity: number; selectedSize: string; selectedColor: string }>;
+    sellerId: string;
+    items: Array<{ productId: string; quantity: number; selectedSize: string; selectedColor: string; cutLengthCm?: number }>;
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
   }) {
-    const key = activeCheckoutKey();
-    try {
-      return await apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders', {
-        method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(order),
-      });
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== 'CHECKOUT_ALREADY_PLACED') throw error;
-      return apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders/checkout/' + encodeURIComponent(key));
-    }
+    const body = JSON.stringify(order);
+    const slot = await checkoutSlot(body);
+    const result = await apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders', {
+      method: 'POST', headers: { 'Idempotency-Key': activeCheckoutKey(slot) }, body,
+    });
+    return { ...result, complete() {
+      checkoutKeys.delete(slot);
+      try { sessionStorage.removeItem(slot); } catch {}
+    } };
   },
 };

@@ -29,6 +29,11 @@ import java.io.ByteArrayOutputStream
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) -> Unit, archive: () -> Unit) {
+    var inventoryKind by rememberSaveable(product.id) { mutableStateOf(product.inventory?.kind ?: "piece") }
+    var inventoryRows by remember(product.id) { mutableStateOf(product.inventory?.rows.orEmpty()) }
+    var minCut by rememberSaveable(product.id) { mutableStateOf((product.inventory?.minimum ?: 100).toString()) }
+    var increment by rememberSaveable(product.id) { mutableStateOf((product.inventory?.step ?: 25).toString()) }
+    var published by rememberSaveable(product.id) { mutableStateOf(product.publication == "published") }
     var name by rememberSaveable(product.id) { mutableStateOf(product.name) }
     var category by rememberSaveable(product.id) { mutableStateOf(product.category) }
     var subcategory by rememberSaveable(product.id) { mutableStateOf(product.subcategory) }
@@ -93,13 +98,34 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
             error = "Enter colors as name and hex code, such as Indigo:#312B68."
             return
         }
+        val inventory = when (inventoryKind) {
+            "piece" -> null
+            "fabric" -> {
+                val minimum = minCut.toIntOrNull()
+                val step = increment.toIntOrNull()
+                if (minimum == null || minimum < 1 || step == null || step < 1 ||
+                    inventoryRows.isEmpty() || inventoryRows.any { it.label.isBlank() }) {
+                    error = "Enter a minimum cut, sale increment, and at least one labelled roll."
+                    return
+                }
+                Inventory("fabric", inventoryRows, minimum, step)
+            }
+            else -> {
+                if (inventoryRows.isEmpty() || inventoryRows.any { it.size.isBlank() && it.color.isBlank() }) {
+                    error = "Enter at least one variant with a size or a colour."
+                    return
+                }
+                Inventory("variants", inventoryRows)
+            }
+        }
         error = null
         save(product.copy(
             name = name.trim(), category = category, subcategory = subcategory.trim(), description = description.trim(),
             fabric = fabric.trim(), occasion = occasion.trim(), careInstructions = care.trim(), price = priceValue,
             originalPrice = originalValue, stock = stockCount, sizes = variants,
             colors = colorItems.map { ProductColor(it[0].trim(), it[1].trim()) }, images = images,
-            trending = trending, newArrival = newArrival, deal = deal
+            trending = trending, newArrival = newArrival, deal = deal, inventory = inventory,
+            publication = if (published) "published" else "draft"
         ), startingStock.takeIf { product.id.isNotBlank() })
     }
 
@@ -124,11 +150,39 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
         item {
             Panel {
                 Text("Price and stock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                MerchantField("Price in ₹", price, keyboard = KeyboardType.Decimal) { price = it.take(14) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("piece" to "Pieces", "variants" to "Variants", "fabric" to "By the metre").forEach { (kind, label) ->
+                        FilterChip(selected = inventoryKind == kind, enabled = product.inventory == null,
+                            onClick = { if (inventoryKind != kind) inventoryRows = emptyList(); inventoryKind = kind }, label = { Text(label) })
+                    }
+                }
+                MerchantField(if (inventoryKind == "fabric") "Price per metre in ₹" else "Price in ₹", price, keyboard = KeyboardType.Decimal) { price = it.take(14) }
                 MerchantField("Original price in ₹", original, keyboard = KeyboardType.Decimal) { original = it.take(14) }
-                MerchantField("Units in stock", stock, keyboard = KeyboardType.Number) { stock = it.take(7) }
-                MerchantField("Sizes separated by commas", sizes) { sizes = it.take(1800) }
-                MerchantField("Colors as Name:#RRGGBB", colors, lines = 2) { colors = it.take(1400) }
+                if (inventoryKind == "piece") {
+                    MerchantField("Units in stock", stock, keyboard = KeyboardType.Number) { stock = it.take(7) }
+                    MerchantField("Sizes separated by commas", sizes) { sizes = it.take(1800) }
+                    MerchantField("Colors as Name:#RRGGBB", colors, lines = 2) { colors = it.take(1400) }
+                } else {
+                    val measured = inventoryKind == "fabric"
+                    if (measured) {
+                        MerchantField("Minimum cut (cm)", minCut, keyboard = KeyboardType.Number) { minCut = it.filter(Char::isDigit).take(6) }
+                        MerchantField("Sale increment (cm)", increment, keyboard = KeyboardType.Number) { increment = it.filter(Char::isDigit).take(6) }
+                    }
+                    inventoryRows.forEachIndexed { index, row ->
+                        fun edit(next: StockRow) { inventoryRows = inventoryRows.mapIndexed { at, current -> if (at == index) next else current } }
+                        key(row.id) {
+                            Text((if (measured) "Roll " else "Variant ") + (index + 1), fontWeight = FontWeight.SemiBold)
+                            if (measured) MerchantField("Roll label", row.label) { edit(row.copy(label = it.take(60))) }
+                            else MerchantField("Size", row.size) { edit(row.copy(size = it.take(60))) }
+                            MerchantField("Colour", row.color) { edit(row.copy(color = it.take(60))) }
+                            MerchantField(if (measured) "Available length (cm)" else "Available units", row.available.toString(),
+                                keyboard = KeyboardType.Number) { edit(row.copy(available = it.filter(Char::isDigit).take(6).toIntOrNull() ?: 0)) }
+                        }
+                    }
+                    OutlinedButton(onClick = { inventoryRows = inventoryRows + StockRow(java.util.UUID.randomUUID().toString()) },
+                        enabled = inventoryRows.size < 80 && !busy) { Text(if (measured) "Add roll or remnant" else "Add variant") }
+                }
+                LabelSwitch("Publish in Explorer", published) { published = it }
             }
         }
         item {

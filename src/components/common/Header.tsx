@@ -162,15 +162,9 @@ export const Header: React.FC = () => {
             </button>
 
             {/* Strict Portal Separation: Shopkeeper Dashboard is completely hidden when logged in as Customer */}
-            {authRole !== 'customer' && (
+            {
               <button
-                onClick={() => {
-                  if (authRole === 'admin') {
-                    setCurrentView('dashboard');
-                  } else {
-                    setIsLoginModalOpen(true, 'admin');
-                  }
-                }}
+                onClick={() => window.location.assign('/merchant/')}
                 className={`px-3 py-1 rounded-full text-xs font-medium transition-all flex items-center gap-1 ${
                   currentView === 'dashboard'
                     ? 'bg-amber-600 text-white shadow-sm font-semibold'
@@ -178,10 +172,9 @@ export const Header: React.FC = () => {
                 }`}
               >
                 <LayoutDashboard className="w-3 h-3" />
-                <span>Shopkeeper Dashboard</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>Merchant Sign In</span>
               </button>
-            )}
+            }
 
             {/* 3 Business Packages is only visible inside Admin Portal, strictly hidden from Customers */}
             {authRole === 'admin' && (
@@ -629,6 +622,7 @@ export const Header: React.FC = () => {
                   <User className="w-3.5 h-3.5 text-brand-600" />
                   <span>My Account ({currentCustomer?.name || 'Customer'})</span>
                 </button>
+                <a href="/merchant/" className="w-full rounded border border-amber-200 bg-amber-50 py-2 text-center text-xs font-bold text-amber-900">Merchant Sign In</a>
                 <button
                   onClick={() => {
                     logout();
@@ -707,13 +701,12 @@ export const Header: React.FC = () => {
                 </button>
                 <button
                   onClick={() => {
-                    setIsLoginModalOpen(true, 'admin');
-                    setMobileMenuOpen(false);
+                    window.location.assign('/merchant/');
                   }}
                   className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded text-center font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Shopkeeper Admin Portal</span>
+                  <span>Merchant Sign In</span>
                 </button>
               </>
             )}

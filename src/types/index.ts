@@ -1,7 +1,21 @@
 export type ProductCategory = 'Ladies Wear' | 'Gents Wear' | 'Kids Wear';
 
+export interface VariantStock { id: string; size: string; color: string; available: number }
+export interface FabricRoll { id: string; label: string; color: string; availableCm: number }
+export type Inventory =
+  | { kind: 'variants'; variants: VariantStock[] }
+  | { kind: 'fabric'; minCutCm: number; stepCm: number; rolls?: FabricRoll[]; limits?: Array<{ color: string; maxCm: number }> };
+
 export interface Product {
   id: string;
+  sourceId?: string;
+  sellerId?: string;
+  sellerName?: string;
+  deliveryPincodes?: string[];
+  publication?: 'draft' | 'published';
+  publishedAt?: string;
+  stockRevision?: number;
+  inventory?: Inventory;
   name: string;
   category: ProductCategory;
   subcategory: string;
@@ -27,11 +41,13 @@ export interface Product {
   tags?: string[];
 }
 
-export type MerchantProductEdit = Partial<Product> & { expectedStockCount?: number };
+export type MerchantProductEdit = Partial<Product> & { expectedStockCount?: number; expectedRevision?: number };
 
 export interface CartItem {
   id: string;
   product: Product;
+  cutLengthCm?: number;
+  unavailable?: boolean;
   selectedSize: string;
   selectedColor: string;
   quantity: number;
@@ -39,6 +55,10 @@ export interface CartItem {
 
 export interface OrderItem {
   productId: string;
+  cutLengthCm?: number;
+  unitPricePaise?: number;
+  lineTotalPaise?: number;
+  rollLabel?: string;
   productName: string;
   price: number;
   quantity: number;
@@ -57,9 +77,13 @@ export type OrderStatus =
   | 'Processing' 
   | 'Pending';
 
+export type OrderAction = OrderStatus | 'Start cutting' | 'Confirm cut' | 'Confirm uncut';
+
 export interface Order {
   id: string;
   orderNumber: string;
+  sellerId?: string;
+  cutState?: 'reserved' | 'cutting' | 'cut' | null;
   date: string;
   customerName: string;
   customerPhone: string;
@@ -135,6 +159,7 @@ export interface ShopkeeperSubscription {
 }
 
 export interface StoreSettings {
+  deliveryPincodes?: string[];
   storeName: string;
   email: string;
   mobile: string;

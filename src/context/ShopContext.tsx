@@ -5,13 +5,14 @@ import {
   Customer, 
   CartItem, 
   MerchantProductEdit,
-  OrderStatus, 
+  OrderAction,
   ProductCategory, 
   UserRole,
   StoreSettings,
   DEFAULT_STORE_SETTINGS
 } from '../types';
-import { ApiError, AuthSession, authApi, completeCheckoutAttempt } from '../lib/auth';
+import { ApiError, AuthSession, authApi } from '../lib/auth';
+import { cartLinePaise, PRIMARY_SHOP, sellerIdOf } from '../lib/marketplace';
 
 export type MainView = 'storefront' | 'shop' | 'dashboard' | 'packages';
 export type DashboardTab = 'overview' | 'products' | 'orders' | 'inventory' | 'customers' | 'reports' | 'settings';
@@ -74,7 +75,7 @@ interface ShopContextType {
   cart: CartItem[];
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
-  addToCart: (product: Product, size: string, color: string, quantity?: number) => void;
+  addToCart: (product: Product, size: string, color: string, quantity?: number, cutLengthCm?: number) => void;
   removeFromCart: (cartItemId: string) => void;
   updateCartQuantity: (cartItemId: string, quantity: number) => void;
   clearCart: () => void;
@@ -84,6 +85,8 @@ interface ShopContextType {
   // Checkout
   isCheckoutOpen: boolean;
   setIsCheckoutOpen: (open: boolean) => void;
+  checkoutSellerId: string;
+  startSellerCheckout: (seller: string) => void;
   placedOrderSuccess: Order | null;
   setPlacedOrderSuccess: (order: Order | null) => void;
   placeOrder: (orderInfo: {
@@ -101,7 +104,7 @@ interface ShopContextType {
 
   // Orders
   orders: Order[];
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  updateOrderStatus: (orderId: string, status: OrderAction) => void;
   refreshOrdersFromFirestore: () => Promise<void>;
   retryOrderSheets: (orderId: string) => Promise<void>;
 
@@ -173,7 +176,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const [loginModalInitialTab, setLoginModalInitialTab] = useState<'customer' | 'admin'>('customer');
 
   const setIsLoginModalOpen = (open: boolean, initialTab: 'customer' | 'admin' = 'customer') => {
-    setLoginModalInitialTab(initialTab);
+    if (open && initialTab === 'admin') { window.location.assign('/merchant/'); return; }
+    setLoginModalInitialTab('customer');
     setIsLoginModalOpenState(open);
   };
 
@@ -374,7 +378,14 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
 
   const [publicProducts, setPublicProducts] = useState<Product[]>([]);
   const products = inMerchantView ? merchantProducts : publicProducts;
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProduct, setSelectedProductState] = useState<Product | null>(null);
+  const setSelectedProduct = (product: Product | null) => {
+    setSelectedProductState(product);
+    const url = new URL(window.location.href);
+    if (product) url.searchParams.set('product', product.id);
+    else url.searchParams.delete('product');
+    window.history.replaceState(null, '', url);
+  };
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -384,6 +395,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   });
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [isCheckoutOpen, setIsCheckoutOpenState] = useState<boolean>(false);
+  const [checkoutSellerId, setCheckoutSellerId] = useState(() => {
+    try { return sessionStorage.getItem('rv_checkout_seller') || PRIMARY_SHOP; } catch { return PRIMARY_SHOP; }
+  });
   const [placedOrderSuccess, setPlacedOrderSuccess] = useState<Order | null>(null);
   const [activeInvoiceOrder, setActiveInvoiceOrder] = useState<Order | null>(null);
 
@@ -408,9 +422,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     const { products: catalog } = await authApi.catalog();
     const byId = new Map(catalog.map((product) => [product.id, product]));
     setPublicProducts(catalog);
+    const requested = new URLSearchParams(window.location.search).get('product');
+    if (requested) setSelectedProductState(byId.get(requested) ?? null);
     setCart((previous) => previous.map((item) => {
       const updated = byId.get(item.product.id);
-      return updated ? { ...item, product: updated } : item;
+      return updated ? { ...item, product: updated, unavailable: false } : { ...item, unavailable: true };
     }));
   };
 
@@ -421,6 +437,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
 
   const [wishlist, setWishlist] = useState<string[]>(['prod-lw-1', 'prod-gw-1']);
   const [isAccountOpen, setIsAccountOpenState] = useState<boolean>(false);
+  const startSellerCheckout = (seller: string) => {
+    setCheckoutSellerId(seller);
+    try { sessionStorage.setItem('rv_checkout_seller', seller); } catch {}
+    requireCustomer('checkout');
+  };
   const setIsCheckoutOpen = (open: boolean) => {
     if (open) requireCustomer('checkout');
     else setIsCheckoutOpenState(false);
@@ -445,12 +466,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   };
 
   // Cart calculations
-  const cartTotal = cart.reduce((sum, item) => sum + Math.round(item.product.price * 100) * item.quantity, 0) / 100;
+  const cartTotal = cart.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
   const cartItemCount = cart.reduce((count, item) => count + item.quantity, 0);
 
-  const addToCart = (product: Product, size: string, color: string, quantity = 1) => {
+  const addToCart = (product: Product, size: string, color: string, quantity = 1, cutLengthCm?: number) => {
     setCart((prev) => {
-      const existingIndex = prev.findIndex(
+      const existingIndex = cutLengthCm !== undefined ? -1 : prev.findIndex(
         (item) => item.product.id === product.id && item.selectedSize === size && item.selectedColor === color
       );
 
@@ -460,11 +481,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         return [
           ...prev,
           {
-            id: `${product.id}-${size}-${color}-${Date.now()}`,
+            id: crypto.randomUUID(),
             product,
             selectedSize: size,
             selectedColor: color,
             quantity,
+            cutLengthCm,
           },
         ];
       }
@@ -484,7 +506,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
       return;
     }
     setCart((prev) =>
-      prev.map((item) => (item.id === cartItemId ? { ...item, quantity } : item))
+      prev.map((item) => (item.id === cartItemId && item.cutLengthCm === undefined ? { ...item, quantity: Math.min(20, quantity) } : item))
     );
   };
 
@@ -549,7 +571,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const updateStock = (id: string, delta: -1 | 1) => updateProduct(id, { stockDelta: delta });
 
   // Orders
-  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
+  const updateOrderStatus = async (orderId: string, status: OrderAction) => {
     try {
       const result = await authApi.updateOrderStatus(orderId, status);
       setOrders((prev) => prev.map((order) => order.id === orderId ? result.order : order));
@@ -579,11 +601,14 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     expectedTotalPaise: number;
   }): Promise<Order> => {
     if (authStatus !== 'authenticated' || authRole !== 'customer') throw new Error('Sign in as a customer before placing an order.');
+    const selected = cart.filter((item) => sellerIdOf(item.product) === checkoutSellerId);
+    if (!selected.length || selected.some((item) => item.unavailable)) throw new Error('Review unavailable items in this seller group.');
     const result = await authApi.placeOrder({
-      ...orderInfo,
-      items: cart.map((item) => ({
-        productId: item.product.id,
+      ...orderInfo, sellerId: checkoutSellerId,
+      items: selected.map((item) => ({
+        productId: item.product.sourceId ?? item.product.id,
         quantity: item.quantity,
+        cutLengthCm: item.cutLengthCm,
         selectedSize: item.product.sizes.length ? item.selectedSize : '',
         selectedColor: item.product.colors.length ? item.selectedColor : '',
       })),
@@ -593,9 +618,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     });
     const newOrder = result.order;
     setOrders((previous) => [newOrder, ...previous.filter((order) => order.id !== newOrder.id)]);
-    clearCart();
-    try { localStorage.removeItem('rv_cart_v1'); } catch {}
-    completeCheckoutAttempt();
+    const purchasedIds = new Set(selected.map((item) => item.id));
+    setCart((prior) => prior.filter((item) => !purchasedIds.has(item.id)));
+    result.complete();
     void refreshCatalog().catch(() => {});
     setPlacedOrderSuccess(newOrder);
     setIsCheckoutOpen(false);
@@ -654,6 +679,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         cartItemCount,
         isCheckoutOpen,
         setIsCheckoutOpen,
+        checkoutSellerId,
+        startSellerCheckout,
         placedOrderSuccess,
         setPlacedOrderSuccess,
         activeInvoiceOrder,

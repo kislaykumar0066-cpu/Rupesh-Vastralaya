@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Heart, Star, ShoppingCart, Check, Eye, Sparkles } from 'lucide-react';
 import { Product } from '../../types';
+import { sellerNameOf } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 
 interface ProductCardProps {
@@ -15,6 +16,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (product.inventory || product.colors.length > 1 || product.sizes.length > 1) {
+      setSelectedProduct(product);
+      return;
+    }
     addToCart(product, selectedSize, product.colors[0]?.name || 'Standard', 1);
     setJustAdded(true);
     setTimeout(() => setJustAdded(false), 1800);
@@ -88,7 +93,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               {product.category} &bull; {product.subcategory}
             </span>
             <span className="bg-gold-50 text-gold-800 border border-gold-300/80 px-1.5 py-0.5 hidden shrink-0 items-center gap-0.5 whitespace-nowrap rounded text-[10px] font-bold xl:flex">
-              <span>RV Assured</span>
+              <span>{product.sellerId && product.sellerId !== 'rupesh-vastralaya' ? 'Marketplace' : 'RV Assured'}</span>
               <Sparkles className="w-2.5 h-2.5 text-gold-600" />
             </span>
           </div>
@@ -109,15 +114,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               <span>{product.rating}</span>
               <Star className="w-2.5 h-2.5 fill-white" />
             </div>
-            <span className="text-[11px] text-slate-400">({product.ratingCount})</span>
+            <span className="text-[11px] text-slate-500">({product.ratingCount})</span>
             <span className="text-[11px] text-slate-300">&bull;</span>
             <span className="text-[11px] text-slate-500 truncate">{product.fabric.split(' ')[0]}</span>
           </div>
 
+          <p className="mb-1 text-xs font-medium text-slate-600">{sellerNameOf(product)}</p>
           {/* Price Section */}
           <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-base sm:text-lg font-black text-slate-900">
-              ₹{product.price.toLocaleString('en-IN')}
+              ₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}
             </span>
             <span className="text-xs text-slate-400 line-through">
               ₹{product.originalPrice.toLocaleString('en-IN')}
@@ -165,7 +171,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 <span>Added to Cart!</span>
               </>
             ) : !product.inStock ? (
-              <span>Out of Stock</span>
+              <span>Sold out</span>
             ) : (
               <>
                 <ShoppingCart className="w-3.5 h-3.5" />

@@ -18,6 +18,9 @@ data class MerchantRecord(val id: String, val name: String, val email: String, v
 
 data class ProductColor(val name: String, val hex: String)
 
+data class StockRow(val id: String, val size: String = "", val color: String = "", val label: String = "", val available: Int = 0)
+data class Inventory(val kind: String, val rows: List<StockRow>, val minimum: Int = 0, val step: Int = 0)
+
 data class Product(
     val id: String = "",
     val name: String = "",
@@ -35,10 +38,17 @@ data class Product(
     val images: List<String> = emptyList(),
     val trending: Boolean = false,
     val newArrival: Boolean = false,
-    val deal: Boolean = false
+    val deal: Boolean = false,
+    val inventory: Inventory? = null,
+    val publication: String = "published",
+    val revision: Int = 0
 )
 
-data class OrderLine(val name: String, val quantity: Int, val price: Double, val variant: String)
+data class OrderLine(val name: String, val quantity: Int, val price: Double, val variant: String,
+    val cutLengthCm: Int? = null, val lineTotalPaise: Int? = null, val rollLabel: String = "") {
+    val amount get() = lineTotalPaise?.div(100.0) ?: price * quantity
+    val measure get() = cutLengthCm?.let { metres(it) } ?: quantity.toString() + " pcs"
+}
 
 data class MerchantOrder(
     val id: String,
@@ -53,7 +63,9 @@ data class MerchantOrder(
     val payment: String,
     val paymentStatus: String,
     val status: String,
-    val items: List<OrderLine>
+    val items: List<OrderLine>,
+    val cutState: String = "",
+    val shopName: String = ""
 )
 
 data class MerchantCustomer(
@@ -73,7 +85,8 @@ data class StoreSettings(
     val address: String = "",
     val city: String = "",
     val state: String = "",
-    val pincode: String = ""
+    val pincode: String = "",
+    val deliveryPincodes: List<String> = emptyList()
 )
 
 data class Workspace(
@@ -85,6 +98,19 @@ data class Workspace(
 
 val productCategories = listOf("Ladies Wear", "Gents Wear", "Kids Wear")
 val orderStatuses = listOf("Order Placed", "Pending", "Processing", "Packed", "Shipped", "Out for Delivery", "Delivered", "Cancelled")
+
+fun metres(centimetres: Int): String =
+    NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN")).apply { maximumFractionDigits = 2 }
+        .format(centimetres / 100.0) + " m"
+
+fun MerchantOrder.availableActions(): List<String> = when {
+    status in listOf("Cancelled", "Delivered") -> emptyList()
+    status in listOf("Shipped", "Out for Delivery") -> listOf("Out for Delivery", "Delivered").filter { it != status }
+    cutState == "reserved" -> listOf("Start cutting", "Cancelled")
+    cutState == "cutting" -> listOf("Confirm cut", "Confirm uncut")
+    status == "Packed" -> listOf("Shipped", "Out for Delivery", "Cancelled")
+    else -> listOf("Processing", "Packed", "Shipped", "Out for Delivery", "Cancelled").filter { it != status }
+}
 
 fun money(value: Double): String =
     NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {

@@ -164,3 +164,18 @@ The application API scopes customer profiles, addresses, orders, and invoices by
        npm audit --prefix server --omit=dev
 
 Registration email delivery, Google OAuth, password recovery, successful session restoration/refresh, checkout continuation, and cross-account Firestore isolation require the Firebase providers, authorized domains, Firestore database/rules, and valid local server credential to be configured.
+
+## Merchant marketplace rollout
+
+The storefront links to the Google merchant portal at `/merchant/`. A merchant can request access, then sign in after the platform Admin approves the account. An existing primary shop membership is still recognised when that owner uses Google in the Merchant panel. The Admin panel covers approvals, suspension, and the open orders of suspended shops.
+
+Set `MARKETPLACE_ENABLED=true` in the backend environment only after the end-to-end checks pass. When off, public Explorer and new customer checkout remain limited to the main store. Sellers can prepare their listings while this switch is off. Existing orders and Admin resolution remain available when sales are paused.
+
+- Configure each shop’s public name and eligible delivery PIN codes. A shop without delivery PIN codes can appear in Explorer but cannot accept marketplace checkouts. The primary shop retains its existing delivery behaviour until a PIN list is configured.
+- Choose **Save and publish** to list a product in Explorer or save it as a private draft. Existing non-primary listings stay private until their owner publishes them.
+- For variants, enter each actual size and colour combination separately. For fabric, the price is per metre. Record each roll or remnant individually, in whole centimetres, and enter the minimum cut and increment. Enter lengths still available for sale after accounting for any open orders.
+- Mark cutting started before making a cut, then confirm the cut before packing. If a cut was interrupted, inspect the roll before confirming the cut or confirming that the fabric remains uncut. Record reusable offcuts separately.
+- A suspended shop disappears from Explorer and cannot receive new orders. The platform Admin can resolve existing orders with a reason via **Open orders** in the merchant directory. Shoppers can still view their own orders.
+- Cash on delivery is handled separately per seller. The existing Rupesh coupon and Sheets export remain scoped to the main store.
+
+Run `npm test` and `npm run build:functions`, then build the signed app with `android-merchant/build.ps1`. For the pilot, verify live Google sign-in on web and Android with an approved test Admin and two merchant accounts. Publish pieces, variants and fabric from each client. Check separate seller checkouts, PIN eligibility, saved listings sold out, cancellation before and after cutting, the Admin takeover, and retention of other cart groups. Turn the switch off to pause new marketplace sales if the pilot uncovers a release blocker.

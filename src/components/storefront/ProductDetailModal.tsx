@@ -9,6 +9,7 @@ import {
   Check, 
   Sparkles
 } from 'lucide-react';
+import { cutMetres, PRIMARY_SHOP, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 
 export const ProductDetailModal: React.FC = () => {
@@ -17,7 +18,7 @@ export const ProductDetailModal: React.FC = () => {
     setSelectedProduct, 
     addToCart, 
     setIsCartOpen, 
-    setIsCheckoutOpen,
+    startSellerCheckout,
     wishlist, 
     toggleWishlist 
   } = useShop();
@@ -26,29 +27,51 @@ export const ProductDetailModal: React.FC = () => {
   const [selectedSize, setSelectedSize] = useState<string>('Standard');
   const [selectedColor, setSelectedColor] = useState<string>('Standard');
   const [pincode, setPincode] = useState('844102');
-  const [pincodeChecked, setPincodeChecked] = useState(true);
+  const [pincodeChecked, setPincodeChecked] = useState(false);
+  const [length, setLength] = useState('');
+  const [shared, setShared] = useState(false);
 
   useEffect(() => {
     if (selectedProduct) {
       setActiveImageIndex(0);
-      setSelectedSize(selectedProduct.sizes[0] || 'Standard');
-      setSelectedColor(selectedProduct.colors[0]?.name || 'Standard');
+      const stock = selectedProduct.inventory;
+      const variant = stock?.kind === 'variants' ? stock.variants.find((row) => row.available > 0) : undefined;
+      setSelectedSize(variant?.size || selectedProduct.sizes[0] || 'Standard');
+      setSelectedColor(variant?.color || selectedProduct.colors[0]?.name || 'Standard');
+      setLength(stock?.kind === 'fabric' ? String(stock.minCutCm / 100) : '');
+      setPincodeChecked(false);
+      setShared(false);
     }
   }, [selectedProduct]);
 
   if (!selectedProduct) return null;
 
   const isWishlisted = wishlist.includes(selectedProduct.id);
+  const stock = selectedProduct.inventory;
+  const fabric = stock?.kind === 'fabric' ? stock : null;
+  const cutLengthCm = Math.round(Number(length) * 100);
+  const maxCut = fabric?.limits?.find((entry) => entry.color === (selectedProduct.colors.length ? selectedColor : ''))?.maxCm ?? 0;
+  const variantAvailable = stock?.kind === 'variants' && stock.variants.some((row) =>
+    row.size === (selectedProduct.sizes.length ? selectedSize : '') &&
+    row.color === (selectedProduct.colors.length ? selectedColor : '') && row.available > 0);
+  const canBuy = selectedProduct.inStock && (fabric
+    ? /^\d+(\.\d{1,2})?$/.test(length) && cutLengthCm >= fabric.minCutCm && cutLengthCm <= maxCut && (cutLengthCm - fabric.minCutCm) % fabric.stepCm === 0
+    : stock?.kind !== 'variants' || variantAvailable);
+  const pincodes = selectedProduct.deliveryPincodes ?? [];
+  const delivery = pincodes.includes(pincode) ? 'This seller delivers to ' + pincode + '.'
+    : pincodes.length ? 'This seller does not deliver to ' + pincode + '.'
+    : sellerIdOf(selectedProduct) === PRIMARY_SHOP ? 'Delivery is checked at checkout.' : 'This seller has not enabled delivery yet.';
 
   const handleAddToCart = () => {
-    addToCart(selectedProduct, selectedSize, selectedColor, 1);
+    if (canBuy) addToCart(selectedProduct, selectedSize, selectedColor, 1, fabric ? cutLengthCm : undefined);
   };
 
   const handleBuyNow = () => {
-    addToCart(selectedProduct, selectedSize, selectedColor, 1);
+    if (!canBuy) return;
+    addToCart(selectedProduct, selectedSize, selectedColor, 1, fabric ? cutLengthCm : undefined);
     setSelectedProduct(null);
     setIsCartOpen(false);
-    setIsCheckoutOpen(true);
+    startSellerCheckout(sellerIdOf(selectedProduct));
   };
 
   return (
@@ -56,7 +79,7 @@ export const ProductDetailModal: React.FC = () => {
       onClick={() => setSelectedProduct(null)}
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
     >
-      <div 
+      <div role="dialog" aria-modal="true" aria-label={selectedProduct.name}
         className="relative bg-white rounded-3xl max-w-4xl w-full max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
@@ -150,7 +173,7 @@ export const ProductDetailModal: React.FC = () => {
                   <Star className="w-3 h-3 fill-white" />
                 </div>
                 <span className="text-xs text-slate-500">
-                  {selectedProduct.ratingCount} Ratings &bull; 85 Verified Store Reviews
+                  {selectedProduct.ratingCount} ratings · {sellerNameOf(selectedProduct)}
                 </span>
               </div>
 
@@ -158,7 +181,7 @@ export const ProductDetailModal: React.FC = () => {
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 mb-4">
                 <div className="flex items-baseline gap-2.5">
                   <span className="text-2xl sm:text-3xl font-black text-slate-900">
-                    ₹{selectedProduct.price.toLocaleString('en-IN')}
+                    ₹{selectedProduct.price.toLocaleString('en-IN')}{fabric ? ' / m' : ''}
                   </span>
                   <span className="text-sm text-slate-400 line-through">
                     ₹{selectedProduct.originalPrice.toLocaleString('en-IN')}
@@ -202,7 +225,7 @@ export const ProductDetailModal: React.FC = () => {
               )}
 
               {/* Size Selector */}
-              <div className="mb-4">
+              {selectedProduct.sizes.length > 0 && <div className="mb-4">
                 <div className="flex items-center justify-between text-xs mb-1.5">
                   <span className="font-bold text-slate-700">Select Size:</span>
                   <span className="text-slate-500">Need sizing help? Visit store trial room</span>
@@ -224,19 +247,22 @@ export const ProductDetailModal: React.FC = () => {
                 </div>
               </div>
 
+              }
+              {fabric && <div className="mb-4 space-y-1">
+                <label htmlFor="cut-length" className="block text-xs font-bold text-slate-700">Continuous cut length in metres</label>
+                <input id="cut-length" type="text" inputMode="decimal" value={length} onChange={(event) => setLength(event.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                <p className="text-xs text-slate-600">Minimum {cutMetres(fabric.minCutCm)} · Step {cutMetres(fabric.stepCm)} · Longest cut {cutMetres(maxCut)}</p>
+                {canBuy && <p className="text-sm font-bold">₹{(Math.round(Math.round(selectedProduct.price * 100) * cutLengthCm / 100) / 100).toLocaleString('en-IN')} for this cut</p>}
+              </div>}
+              <button type="button" className="mb-2 text-xs font-bold text-brand-700" onClick={() => {
+                void navigator.clipboard.writeText(window.location.href).then(() => setShared(true), () => setShared(false));
+              }}>{shared ? 'Link copied' : 'Copy product link'}</button>
               {/* Stock Indicator */}
               <div className="mb-4 flex items-center gap-2">
                 <span className={`w-2.5 h-2.5 rounded-full ${selectedProduct.inStock ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                 <span className="text-xs font-bold text-slate-700">
-                  {selectedProduct.inStock ? (
-                    selectedProduct.stockCount < 10 ? (
-                      <span className="text-amber-600">Only {selectedProduct.stockCount} left in Shubhai Chowk showroom!</span>
-                    ) : (
-                      <span className="text-emerald-700">In Stock ({selectedProduct.stockCount} units available)</span>
-                    )
-                  ) : (
-                    <span className="text-rose-600">Currently Out of Stock</span>
-                  )}
+                  {!selectedProduct.inStock ? 'Sold out' : canBuy ? 'Available' : 'Choose an available option or cut length'}
                 </span>
               </div>
 
@@ -247,19 +273,19 @@ export const ProductDetailModal: React.FC = () => {
                     <Truck className="w-4 h-4 text-brand-600" />
                     Delivery &amp; Services
                   </span>
-                  <span className="text-emerald-600">Free Hajipur Delivery</span>
+                  <span>{sellerNameOf(selectedProduct)}</span>
                 </div>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={pincode}
-                    onChange={(e) => setPincode(e.target.value)}
-                    placeholder="Enter Hajipur Pincode"
+                    onChange={(e) => { setPincode(e.target.value.replace(/\D/g, '')); setPincodeChecked(false); }}
+                    placeholder="Enter delivery PIN code"
                     className="flex-1 px-3 py-1.5 text-xs bg-white rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500"
                     maxLength={6}
                   />
                   <button
-                    onClick={() => setPincodeChecked(true)}
+                    disabled={!/^\d{6}$/.test(pincode)} onClick={() => setPincodeChecked(true)}
                     className="px-3 py-1.5 bg-slate-800 text-white text-xs font-bold rounded-lg hover:bg-slate-700"
                   >
                     Check
@@ -268,7 +294,7 @@ export const ProductDetailModal: React.FC = () => {
                 {pincodeChecked && (
                   <p className="text-[11px] text-emerald-700 font-medium mt-2 flex items-center gap-1">
                     <Check className="w-3.5 h-3.5" />
-                    Delivery available to {pincode} (Hajipur / Vaishali area) by tomorrow evening!
+                    {delivery}
                   </p>
                 )}
               </div>
@@ -304,7 +330,7 @@ export const ProductDetailModal: React.FC = () => {
             <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-3">
               <button
                 onClick={handleAddToCart}
-                disabled={!selectedProduct.inStock}
+                disabled={!canBuy}
                 className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-brand-50 hover:bg-brand-100 text-brand-700 border-2 border-brand-500 flex items-center justify-center gap-2 transition-transform active:scale-95"
               >
                 <ShoppingCart className="w-4 h-4" />
@@ -313,7 +339,7 @@ export const ProductDetailModal: React.FC = () => {
 
               <button
                 onClick={handleBuyNow}
-                disabled={!selectedProduct.inStock}
+                disabled={!canBuy}
                 className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-gold-500 hover:bg-gold-600 text-slate-950 shadow-lg flex items-center justify-center gap-2 transition-transform active:scale-95"
               >
                 <Sparkles className="w-4 h-4 fill-slate-950" />

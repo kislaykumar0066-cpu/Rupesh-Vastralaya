@@ -75,6 +75,54 @@ class MerchantFlowTest {
         compose.runOnIdle { assertEquals("pending", gateway.record.status) }
     }
 
+    @Test
+    fun merchantAddsMeasuredStockAndChoosesPrivateDraft() {
+        val gateway = show()
+        compose.onNodeWithText("Continue with Google").performClick()
+        compose.onNodeWithText("Inventory", useUnmergedTree = true).performClick()
+        compose.onNodeWithContentDescription("Edit Cotton Kurta").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("By the metre"))
+        compose.onNodeWithText("By the metre").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Add roll or remnant"))
+        compose.onNodeWithText("Add roll or remnant").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Roll label"))
+        compose.onNodeWithText("Roll label").performTextReplacement("Blue roll")
+        compose.onNodeWithText("Available length (cm)").performTextReplacement("350")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Publish in Explorer"))
+        compose.onNode(isToggleable() and hasAnySibling(hasText("Publish in Explorer"))).performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Save product"))
+        compose.onNodeWithText("Save product").performClick()
+        compose.runOnIdle {
+            assertEquals("fabric", gateway.product.inventory?.kind)
+            assertEquals(350, gateway.product.inventory?.rows?.single()?.available)
+            assertEquals("draft", gateway.product.publication)
+        }
+    }
+
+    @Test
+    fun adminResolvesOrderAfterSuspension() {
+        val gateway = show()
+        compose.onNodeWithText("Admin", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Continue with Google").performClick()
+        compose.onNodeWithText("Merchants", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Approve request").performClick()
+        compose.onAllNodesWithText("Approve request").onLast().performClick()
+        compose.onNodeWithText("Suspend access").performClick()
+        compose.onAllNodesWithText("Suspend access").onLast().performClick()
+        compose.onNodeWithText("Open orders").performClick()
+        compose.onNodeWithText("RV-1001").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Cancelled"))
+        compose.onNodeWithText("Cancelled").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Reason for action"))
+        compose.onNodeWithText("Reason for action").performTextReplacement("Verified with shop owner")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Apply action"))
+        compose.onNodeWithText("Apply action").performClick()
+        compose.runOnIdle {
+            assertEquals("Cancelled", gateway.order.status)
+            assertEquals("Verified with shop owner", gateway.resolutionReason)
+        }
+    }
+
     private fun show(approved: Boolean = true): FixtureGateway {
         val gateway = FixtureGateway(approved)
         compose.setContent {
@@ -92,6 +140,7 @@ private class FixtureGateway(private val approved: Boolean) : MerchantGateway {
         "Hajipur, Bihar", 499.0, 0.0, "Cash on Delivery", "Cash on Delivery", "Order Placed",
         listOf(OrderLine("Cotton Kurta", 1, 499.0, "M")))
     var settings = StoreSettings(storeName = "Test Store")
+    var resolutionReason = ""
 
     override suspend fun restore(): MerchantSession? = null
     override suspend fun signIn(context: Context, role: PortalRole): MerchantSession {
@@ -108,6 +157,11 @@ private class FixtureGateway(private val approved: Boolean) : MerchantGateway {
     override suspend fun merchantAccess(id: String, suspended: Boolean): MerchantRecord {
         record = record.copy(status = if (suspended) "suspended" else "approved")
         return record
+    }
+    override suspend fun suspendedOrders(id: String) = listOf(order)
+    override suspend fun resolveSuspendedOrder(merchantId: String, orderId: String, action: String, reason: String): MerchantOrder {
+        resolutionReason = reason
+        return changeOrderStatus(orderId, action)
     }
     override suspend fun workspace() = Workspace(listOf(product), listOf(order),
         listOf(MerchantCustomer("Test Customer", "", "test@example.test", "Hajipur", 1, 499.0)), settings)
