@@ -13,7 +13,7 @@ class HttpError extends Error {
   }
 }
 
-function setup() {
+function setup(getPrimaryMembership) {
   const rows = new Map();
   const firestore = {
     collection: () => ({
@@ -28,7 +28,7 @@ function setup() {
       set: (ref, record) => ref.set(record),
     }),
   };
-  return createMerchantOnboarding({ firestore, HttpError, adminMail: '  OWNER@example.test ' });
+  return createMerchantOnboarding({ firestore, HttpError, adminMail: '  OWNER@example.test ', getPrimaryMembership });
 }
 
 function identity(email, uid = 'firebase-user-1', provider = 'google.com') {
@@ -55,6 +55,17 @@ test('Admin authorization requires the configured email and a verified Google si
   await assert.rejects(onboarding.authorize('platform-admin', password.decoded, password.user, true), { status: 403 });
   await assert.rejects(onboarding.authorize('platform-admin', { ...owner.decoded, email_verified: false }, owner.user), { status: 403 });
   await assert.rejects(onboarding.authorize('merchant', owner.decoded, owner.user, true), { status: 403 });
+});
+
+test('The primary store owner can select Merchant with their verified Google account', async () => {
+  const onboarding = setup(async (uid) => uid === 'known-primary-owner');
+  const owner = identity('owner@example.test', 'known-primary-owner');
+  assert.deepEqual(await onboarding.authorize('merchant', owner.decoded, owner.user),
+    { role: 'admin', workspace: 'rupesh-vastralaya', merchantRevision: 0 });
+  const password = identity('owner@example.test', 'known-primary-owner', 'password');
+  await assert.rejects(onboarding.authorize('merchant', password.decoded, password.user), { status: 403 });
+  const different = identity('owner@example.test', 'different-uid');
+  await assert.rejects(onboarding.authorize('merchant', different.decoded, different.user), { status: 403 });
 });
 
 test('Admin adds a merchant, then the first Google sign-in binds the merchant to their Firebase UID', async (t) => {

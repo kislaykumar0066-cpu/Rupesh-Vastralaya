@@ -103,7 +103,8 @@ export function createApp({
   class HttpError extends Error {
     constructor(status, message, code) { super(message); this.status = status; this.code = code; }
   }
-  const merchantOnboarding = createMerchantOnboarding({ firestore, HttpError, adminMail: process.env.ADMIN_MAIL });
+  const merchantOnboarding = createMerchantOnboarding({ firestore, HttpError, adminMail: process.env.ADMIN_MAIL,
+    getPrimaryMembership: async (uid) => (await getWorkspace(uid)) === PRIMARY_WORKSPACE });
   const nativeMerchant = createNativeMerchantAuth({ firebaseAuth, merchantOnboarding, HttpError });
   const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts });
   const orderService = createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled: Boolean(googleSheetWebhookUrl) });
@@ -184,9 +185,8 @@ export function createApp({
       access = await merchantOnboarding.authorize(portalRole, decoded, user, true);
     } else {
       if (portalRole !== undefined) throw new HttpError(400, 'Open the merchant app to choose this role.');
-      const workspace = await getWorkspace(user.uid);
-      if (legacyMerchantOnly && !workspace) throw new HttpError(403, 'This account is not authorized for merchant access.');
-      access = { workspace, role: workspace ? 'admin' : 'customer' };
+      if (legacyMerchantOnly) throw new HttpError(403, 'Use Merchant Sign In and continue with Google.');
+      access = { workspace: null, role: 'customer' };
     }
 
     const priorId = readCookie(req);
@@ -341,8 +341,7 @@ export function createApp({
       }
     } else {
       if (row.portal_role) return null;
-      const workspace = await getWorkspace(user.uid);
-      access = { workspace, role: workspace ? 'admin' : 'customer' };
+      access = { workspace: null, role: 'customer' };
     }
     const csrfHash = row.csrf_token_hash;
     const session = { row, sessionRef, sessionHash: sessionRef.id, uid: user.uid, idToken, refreshToken, user, ...access, csrfHash };
@@ -512,6 +511,17 @@ export function createApp({
   });
   app.post('/api/native/merchant-request', authLimiter, async (req, res) => {
     res.json({ merchant: await nativeMerchant.requestAccess(req) });
+  });
+
+  app.post('/api/auth/merchant-request', authLimiter, enforceOrigin, async (req, res) => {
+    if (!isMerchantApp(req)) throw new HttpError(403, 'Open the merchant portal to request access.');
+    const token = req.body?.idToken;
+    if (typeof token !== 'string' || token.length > 10000) throw new HttpError(400, 'Google sign-in is required.');
+    let decoded;
+    try { decoded = await firebaseAuth.verifyIdToken(token, true); }
+    catch { throw new HttpError(401, 'Google sign-in expired. Continue with Google again.'); }
+    const user = await firebaseAuth.getUser(decoded.uid);
+    res.json({ merchant: await merchantOnboarding.requestAccess(decoded, user) });
   });
 
   app.post('/api/auth/firebase-session', authLimiter, enforceOrigin, async (req, res, next) => {

@@ -63,7 +63,7 @@ export const App: React.FC = () => {
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
-                  onClick={() => setIsLoginModalOpen(true, 'admin')}
+                  onClick={() => window.location.assign('/merchant/')}
                   className="w-full sm:w-auto px-6 py-3 bg-brand-900 hover:bg-slate-900 text-gold-300 font-bold rounded-xl shadow-md text-sm flex items-center justify-center gap-2 transition-transform active:scale-95"
                 >
                   <ShieldCheck className="w-4 h-4 text-gold-400" />

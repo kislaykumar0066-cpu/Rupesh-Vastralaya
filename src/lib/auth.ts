@@ -183,6 +183,17 @@ export const authApi = {
     return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, role);
   },
 
+  async requestMerchantAccess() {
+    try {
+      const { user } = await signInWithPopup(auth, googleProvider);
+      return await apiRequest<{ merchant: OnboardedMerchant }>('/api/auth/merchant-request', {
+        method: 'POST', body: JSON.stringify({ idToken: await user.getIdToken(true) }),
+      });
+    } finally {
+      await signOut(auth).catch(() => {});
+    }
+  },
+
   async recoverPassword(email: string) {
     try {
       await sendPasswordResetEmail(auth, email.trim().toLowerCase(), actionSettings('password-reset'));

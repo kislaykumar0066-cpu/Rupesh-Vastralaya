@@ -5,7 +5,7 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const normalizeEmail = (value) => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const rosterKey = (email) => createHash('sha256').update(email).digest('hex');
 
-export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
+export function createMerchantOnboarding({ firestore, HttpError, adminMail, getPrimaryMembership }) {
   const configuredAdmin = normalizeEmail(adminMail);
   const roster = firestore.collection('merchant_roster');
 
@@ -29,6 +29,9 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail }) {
       return { role, workspace: null };
     }
     if (role !== 'merchant') throw new HttpError(400, 'Select Admin or Merchant before signing in.');
+    if (await getPrimaryMembership?.(user.uid)) {
+      return { role: 'admin', workspace: PRIMARY_WORKSPACE, merchantRevision: 0 };
+    }
     if (email === configuredAdmin || !isWorkspaceId(user.uid) || user.uid === PRIMARY_WORKSPACE) {
       throw new HttpError(403, 'This Google account is not authorized for Merchant sign-in.');
     }

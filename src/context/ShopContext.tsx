@@ -173,7 +173,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const [loginModalInitialTab, setLoginModalInitialTab] = useState<'customer' | 'admin'>('customer');
 
   const setIsLoginModalOpen = (open: boolean, initialTab: 'customer' | 'admin' = 'customer') => {
-    setLoginModalInitialTab(initialTab);
+    if (open && initialTab === 'admin') { window.location.assign('/merchant/'); return; }
+    setLoginModalInitialTab('customer');
     setIsLoginModalOpenState(open);
   };
 
