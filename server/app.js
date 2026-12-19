@@ -103,11 +103,15 @@ export function createApp({
   class HttpError extends Error {
     constructor(status, message, code) { super(message); this.status = status; this.code = code; }
   }
+  const marketplaceEnabled = process.env.MARKETPLACE_ENABLED === 'true';
   const merchantOnboarding = createMerchantOnboarding({ firestore, HttpError, adminMail: process.env.ADMIN_MAIL,
     getPrimaryMembership: async (uid) => (await getWorkspace(uid)) === PRIMARY_WORKSPACE });
+  const orderStatuses = new Set(['Order Placed', 'Packed', 'Out for Delivery', 'Shipped', 'Delivered', 'Cancelled',
+    'Processing', 'Pending', 'Start cutting', 'Confirm cut', 'Confirm uncut']);
   const nativeMerchant = createNativeMerchantAuth({ firebaseAuth, merchantOnboarding, HttpError });
-  const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts });
-  const orderService = createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled: Boolean(googleSheetWebhookUrl) });
+  const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts, requireActive: merchantOnboarding.requireActive });
+  const orderService = createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled: Boolean(googleSheetWebhookUrl),
+    marketplaceEnabled, requireActive: merchantOnboarding.requireActive, requireSuspended: merchantOnboarding.requireSuspended });
 
 
   const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -389,7 +393,7 @@ export function createApp({
     lastOrderDate: row.last_order_date || 'Recently',
     status: row.status || 'Active',
   }) : null;
-  const mapOrder = (row) => {
+  const mapOrder = (row, includePickingDetails = false) => {
     let address = row.shipping_address || {};
     let items = row.items || [];
     if (typeof address === 'string') { try { address = JSON.parse(address); } catch { address = {}; } }
@@ -404,7 +408,9 @@ export function createApp({
       customerPhone: row.customer_phone || '',
       customerEmail: row.customer_email || '',
       shippingAddress: address,
-      items,
+      items: includePickingDetails ? items : items.map(({ stockRowId, rollLabel, ...item }) => item),
+      sellerId: workspaceOfRecord(row),
+      cutState: row.cut_state || null,
       totalAmount: Number(row.total_amount || 0),
       discountAmount: Number(row.discount_amount || 0),
       paymentMethod: row.payment_method || 'Cash on Delivery',
@@ -449,7 +455,7 @@ export function createApp({
   };
   const getOrdersForUser = async (user) => {
     await linkVerifiedLegacyRecords(user);
-    return sortNewest(await recordsForUser(ordersCollection, user.uid)).map(mapOrder);
+    return sortNewest(snapshotRows(await ordersCollection.where('firebase_uid', '==', user.uid).get())).map((row) => mapOrder(row));
   };
   const findOrCreateCustomerDoc = async (user) => {
     const matches = await recordsForUser(customersCollection, user.uid);
@@ -495,7 +501,21 @@ export function createApp({
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   const sheetExport = createOrderSheetExport({ firestore, send: syncOrderToSheet });
   app.get('/api/catalog', async (_req, res) => {
-    res.json({ products: await merchantWorkspace.readProducts(PRIMARY_WORKSPACE) });
+    const primary = { id: PRIMARY_WORKSPACE, name: 'Rupesh Vastralaya' };
+    const sellers = marketplaceEnabled ? [primary, ...await merchantOnboarding.listActive()] : [primary];
+    const unique = new Map(sellers.map((seller) => [seller.id, seller]));
+    const products = (await Promise.all([...unique.values()].map((seller) =>
+      merchantWorkspace.publicProducts(seller.id, seller.id === PRIMARY_WORKSPACE ? primary.name : 'Marketplace seller')))).flat();
+    res.set('Cache-Control', 'no-store').json({ products });
+  });
+  app.get('/api/catalog/:seller/:product/photos/:index', async (req, res) => {
+    const workspace = req.params.seller;
+    if (!isWorkspaceId(workspace) || (workspace !== PRIMARY_WORKSPACE && !marketplaceEnabled)) {
+      throw new HttpError(404, 'Photo not found.');
+    }
+    await merchantOnboarding.requireActive(workspace, { get: (ref) => ref.get() });
+    const image = await merchantWorkspace.publicPhoto(workspace, req.params.product, Number(req.params.index));
+    res.type(image.type).send(image.bytes);
   });
   const requireMerchantAuth = nativeMerchant.forMerchantRoute(requireAuth);
   merchantWorkspace.mount(app, { productBody: jsonBody(768 * 1024), requireAuth: requireMerchantAuth, requireAdmin });
@@ -608,7 +628,7 @@ export function createApp({
   app.get('/api/orders', requireMerchantAuth, async (req, res, next) => {
     try {
       if (req.auth.role === 'admin') {
-        return res.json({ orders: sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace)).map(mapOrder) });
+        return res.json({ orders: sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace)).map((row) => mapOrder(row, true)) });
       }
       if (req.auth.role !== 'customer') throw new HttpError(403, 'Order access requires a customer or merchant account.');
       res.json({ orders: await getOrdersForUser(req.auth.user) });
@@ -617,7 +637,27 @@ export function createApp({
 
   app.get('/api/admin/customers', requireMerchantAuth, requireAdmin, async (req, res, next) => {
     try {
-      res.json({ customers: sortNewest(await rowsForWorkspace(customersCollection, req.auth.workspace)).map(mapCustomer) });
+      if (req.auth.workspace === PRIMARY_WORKSPACE) {
+        const customers = sortNewest(await rowsForWorkspace(customersCollection, PRIMARY_WORKSPACE)).map(mapCustomer);
+        return res.json({ customers });
+      }
+      const rows = sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace));
+      const customers = new Map();
+      for (const row of rows) {
+        if (!row.firebase_uid) continue;
+        const previous = customers.get(row.firebase_uid);
+        if (previous) {
+          previous.totalOrders += 1;
+          previous.totalSpent += row.order_status === 'Cancelled' ? 0 : Number(row.total_amount || 0);
+        } else {
+          customers.set(row.firebase_uid, mapCustomer({
+            id: row.firebase_uid, name: row.customer_name, email: row.customer_email, phone: row.customer_phone,
+            ...row.shipping_address, total_orders: 1, total_spent: row.order_status === 'Cancelled' ? 0 : row.total_amount,
+            last_order_date: row.created_at,
+          }));
+        }
+      }
+      res.json({ customers: [...customers.values()] });
     } catch (error) { next(error); }
   });
 
@@ -643,10 +683,28 @@ export function createApp({
   });
 
   app.patch('/api/admin/orders/:id/status', requireMerchantAuth, requireAdmin, async (req, res) => {
-    const allowed = new Set(['Order Placed', 'Packed', 'Out for Delivery', 'Shipped', 'Delivered', 'Cancelled', 'Processing', 'Pending']);
     const status = req.body?.status;
-    if (!allowed.has(status)) throw new HttpError(400, 'Invalid order status.');
-    res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace)) });
+    if (!orderStatuses.has(status)) throw new HttpError(400, 'Invalid order action.');
+    res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace), true) });
+  });
+
+  app.get('/api/platform/merchants/:merchantId/orders', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {
+    const workspace = await merchantOnboarding.requireSuspended(req.params.merchantId);
+    const open = sortNewest(await rowsForWorkspace(ordersCollection, workspace))
+      .filter((order) => !['Cancelled', 'Delivered'].includes(order.order_status));
+    res.json({ orders: open.map((row) => mapOrder(row, true)) });
+  });
+
+  app.patch('/api/platform/merchants/:merchantId/orders/:id', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {
+    const status = req.body?.status;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!orderStatuses.has(status) || reason.length < 5 || reason.length > 500) {
+      throw new HttpError(400, 'Choose an order action and enter a reason.');
+    }
+    const result = await orderService.updateStatus(req.params.id, status, null, {
+      merchantId: req.params.merchantId, uid: req.auth.uid, actionId: crypto.randomUUID(), reason,
+    });
+    res.json({ order: mapOrder(result, true) });
   });
 
   app.post('/api/admin/orders/:id/sheets/retry', requireAuth, requireAdmin, async (req, res) => {

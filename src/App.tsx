@@ -3,6 +3,7 @@ import { useShop } from './context/ShopContext';
 import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
 import { NotificationToast } from './components/common/NotificationToast';
+import { MerchantArrivals } from './components/storefront/MerchantArrivals';
 import { HeroBanner } from './components/storefront/HeroBanner';
 import { CategoryShowcase } from './components/storefront/CategoryShowcase';
 import { DealsCarousel } from './components/storefront/DealsCarousel';
@@ -35,6 +36,7 @@ export const App: React.FC = () => {
         {currentView === 'storefront' && (
           <>
             <HeroBanner />
+            <MerchantArrivals />
             <CategoryShowcase />
             <DealsCarousel />
             <ProductListing />

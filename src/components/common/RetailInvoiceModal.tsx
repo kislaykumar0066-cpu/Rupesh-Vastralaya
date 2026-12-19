@@ -1,4 +1,5 @@
 import { FileText, Printer, X } from 'lucide-react';
+import { cutMetres } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -71,8 +72,8 @@ export function RetailInvoiceModal() {
                     <p className="font-medium">{item.productName}</p>
                     <p className="text-xs text-slate-600">{[item.selectedSize, item.selectedColor].filter(Boolean).join(' · ')}</p>
                   </td>
-                  <td className="py-3 text-right">{item.quantity}</td>
-                  <td className="py-3 text-right">{inr.format(item.price * item.quantity)}</td>
+                  <td className="py-3 text-right">{item.cutLengthCm === undefined ? item.quantity : cutMetres(item.cutLengthCm)}</td>
+                  <td className="py-3 text-right">{inr.format(item.lineTotalPaise === undefined ? item.price * item.quantity : item.lineTotalPaise / 100)}</td>
                 </tr>
               ))}
             </tbody>

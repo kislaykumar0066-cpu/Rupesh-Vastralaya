@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isWorkspaceId, PRIMARY_WORKSPACE } from './merchantWorkspace.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -133,5 +133,36 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail, getP
     });
   }
 
-  return { authorize, requestAccess, mount };
+  const active = (record) => record?.firebase_uid && !record.suspended &&
+    (!record.requested_at || record.approved_at);
+
+  async function listActive() {
+    const snapshot = await roster.get();
+    return snapshot.docs.map((doc) => doc.data()).filter(active)
+      .map((record) => ({ id: record.firebase_uid }));
+  }
+
+  async function requireActive(workspace, transaction) {
+    if (workspace === PRIMARY_WORKSPACE) return;
+    const matching = await roster.where('firebase_uid', '==', workspace).get();
+    if (matching.docs.length !== 1) throw new HttpError(403, 'The seller workspace is unavailable.');
+    const ref = matching.docs[0].ref;
+    const current = (await transaction.get(ref)).data();
+    if (!active(current) || current.firebase_uid !== workspace) throw new HttpError(403, 'The seller workspace is unavailable.');
+    // An explicit write also detects a concurrent suspension on the MongoDB-compatible backend.
+    return () => transaction.set(ref, { ...current, last_operation_at: new Date().toISOString(), operation_id: randomUUID() });
+  }
+
+  async function requireSuspended(id, transaction) {
+    if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw new HttpError(404, 'Merchant not found.');
+    const ref = roster.doc(id);
+    const snapshot = transaction ? await transaction.get(ref) : await ref.get();
+    const record = snapshot.data();
+    if (!record?.suspended || !record.firebase_uid) throw new HttpError(404, 'Suspended workspace not found.');
+    return transaction ? { workspace: record.firebase_uid, commit: () => transaction.set(ref, {
+      ...record, last_operation_at: new Date().toISOString(), operation_id: randomUUID(),
+    }) } : record.firebase_uid;
+  }
+
+  return { authorize, requestAccess, mount, listActive, requireActive, requireSuspended };
 }

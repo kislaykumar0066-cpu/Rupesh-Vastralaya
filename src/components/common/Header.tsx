@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { 
   ShoppingBag, 
   Search, 
@@ -20,6 +20,7 @@ import {
   Package
 } from 'lucide-react';
 import { useShop, CategoryNavFilter, MainView } from '../../context/ShopContext';
+import { productSearchScore, sellerNameOf } from '../../lib/marketplace';
 import { VisitorLocation } from './VisitorLocation';
 
 export const Header: React.FC = () => {
@@ -50,15 +51,20 @@ export const Header: React.FC = () => {
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const [isAdminMenuOpen, setIsAdminMenuOpen] = useState(false);
 
-  // Quick search predictions
-  const filteredProducts = searchQuery.trim()
-    ? products.filter(
-        (p) =>
-          p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          p.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          p.subcategory.toLowerCase().includes(searchQuery.toLowerCase())
-      ).slice(0, 5)
-    : [];
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+  const filteredProducts = useMemo(() => searchQuery.trim()
+    ? products.map((product) => ({ product, score: productSearchScore(product, searchQuery) }))
+        .filter((entry) => entry.score >= 0)
+        .sort((a, b) => b.score - a.score ||
+          (b.product.publishedAt ?? '').localeCompare(a.product.publishedAt ?? ''))
+        .slice(0, 6)
+        .map((entry) => entry.product)
+    : [], [products, searchQuery]);
+
+  const submitSearch = () => {
+    applyCategoryFilter('All', 'shop');
+    setShowSearchDropdown(false);
+  };
 
   const handleCategoryClick = (filter: CategoryNavFilter, targetView: MainView = 'shop') => {
     applyCategoryFilter(filter, targetView);
@@ -220,14 +226,20 @@ export const Header: React.FC = () => {
           >
             <form role="search" onSubmit={(event) => {
               event.preventDefault();
-              setCurrentView('shop');
-              setShowSearchDropdown(false);
+              submitSearch();
             }} className="flex min-w-0 items-center gap-2 rounded-lg bg-white p-1 pl-3 text-slate-900 shadow-inner focus-within:ring-2 focus-within:ring-gold-400">
               <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-brand-600" />
               <input
                 type="search"
                 aria-label="Search garments"
-                placeholder="Search sarees, sherwanis, kurtis…"
+                placeholder="Search products, fabrics or shops…"
+                aria-controls={showSearchDropdown && searchQuery.trim() ? 'product-search-suggestions' : undefined}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown' && showSearchDropdown) {
+                    const first = suggestionsRef.current?.querySelector('button');
+                    if (first) { event.preventDefault(); first.focus(); }
+                  }
+                }}
                 value={searchQuery}
                 onChange={(event) => {
                   setSearchQuery(event.target.value);
@@ -244,7 +256,7 @@ export const Header: React.FC = () => {
               </button>
             </form>
             {showSearchDropdown && searchQuery.trim() && (
-              <div className="absolute inset-x-0 top-full z-50 mt-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl">
+              <div id="product-search-suggestions" ref={suggestionsRef} role="region" aria-label="Product suggestions" className="absolute inset-x-0 top-full z-50 mt-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl">
                 {filteredProducts.map((product) => (
                   <button
                     key={product.id}
@@ -255,23 +267,20 @@ export const Header: React.FC = () => {
                     }}
                     className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left hover:bg-brand-50 focus-visible:bg-brand-50"
                   >
-                    <img src={product.images[0]} alt="" className="h-11 w-9 shrink-0 rounded object-cover" />
+                    {product.images[0] && <img src={product.images[0]} alt="" className="h-11 w-9 shrink-0 rounded object-cover" />}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-semibold">{product.name}</span>
-                      <span className="block truncate text-xs text-slate-500">{product.category}</span>
+                      <span className="block truncate text-xs text-slate-500">{product.category} · {sellerNameOf(product)}</span>
                     </span>
-                    <span className="shrink-0 text-xs font-bold text-brand-700">₹{product.price.toLocaleString('en-IN')}</span>
+                    <span className="shrink-0 text-xs font-bold text-brand-700">₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}</span>
                   </button>
                 ))}
                 {filteredProducts.length > 0 ? (
-                  <button type="button" onClick={() => {
-                    setCurrentView('shop');
-                    setShowSearchDropdown(false);
-                  }} className="min-h-11 w-full bg-slate-50 px-3 text-xs font-bold text-brand-700 hover:bg-brand-50">
+                  <button type="button" onClick={submitSearch} className="min-h-11 w-full bg-slate-50 px-3 text-xs font-bold text-brand-700 hover:bg-brand-50">
                     View all results
                   </button>
                 ) : (
-                  <p className="p-4 text-xs text-slate-600">No matching garments. Try another search.</p>
+                  <p role="status" className="p-4 text-xs text-slate-600">No matching products. Try another search.</p>
                 )}
               </div>
             )}

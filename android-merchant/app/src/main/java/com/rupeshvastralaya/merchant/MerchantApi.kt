@@ -33,6 +33,9 @@ interface MerchantGateway {
     suspend fun merchants(): List<MerchantRecord>
     suspend fun approve(name: String, email: String): MerchantRecord
     suspend fun merchantAccess(id: String, suspended: Boolean): MerchantRecord
+    suspend fun suspendedOrders(id: String): List<MerchantOrder> = emptyList()
+    suspend fun resolveSuspendedOrder(merchantId: String, orderId: String, action: String, reason: String): MerchantOrder =
+        throw ApiFailure(501, "", "Order resolution is unavailable.")
     suspend fun workspace(): Workspace
     suspend fun saveProduct(product: Product, expectedStock: Int?): Product
     suspend fun adjustStock(id: String, delta: Int): Product
@@ -46,6 +49,7 @@ class FirebaseMerchantGateway(context: Context) : MerchantGateway {
     private val firebase = FirebaseAuth.getInstance()
     private val credentials = CredentialManager.create(application)
     private val preferences = application.getSharedPreferences("merchant_portal", Context.MODE_PRIVATE)
+    private var supportsMarketplaceInventory = false
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .callTimeout(24, TimeUnit.SECONDS)
@@ -106,15 +110,25 @@ class FirebaseMerchantGateway(context: Context) : MerchantGateway {
         "/api/platform/merchants/" + Uri.encode(id) + "/access", "PATCH", json("suspended" to suspended)
     ).getJSONObject("merchant").merchant()
 
+    override suspend fun suspendedOrders(id: String) =
+        call("/api/platform/merchants/" + Uri.encode(id) + "/orders").objects("orders") { order() }
+
+    override suspend fun resolveSuspendedOrder(merchantId: String, orderId: String, action: String, reason: String) = call(
+        "/api/platform/merchants/" + Uri.encode(merchantId) + "/orders/" + Uri.encode(orderId),
+        "PATCH", json("status" to action, "reason" to reason)
+    ).getJSONObject("order").order()
+
     override suspend fun workspace() = coroutineScope {
         val inventory = async { call("/api/merchant/workspace") }
         val orders = async { call("/api/orders").objects("orders") { order() } }
         val customers = async { call("/api/admin/customers").objects("customers") { customer() } }
         val store = inventory.await()
+        supportsMarketplaceInventory = store.optInt("inventoryVersion") >= 1
         Workspace(store.objects("products") { product() }, orders.await(), customers.await(), store.getJSONObject("settings").settings())
     }
 
     override suspend fun saveProduct(product: Product, expectedStock: Int?): Product {
+        if (!supportsMarketplaceInventory) throw ApiFailure(409, "INVENTORY_UPGRADE_REQUIRED", "This build needs the marketplace backend before it can save inventory.")
         val payload = json(
             "name" to product.name, "category" to product.category, "subcategory" to product.subcategory,
             "description" to product.description, "fabric" to product.fabric, "occasion" to product.occasion,
@@ -124,7 +138,19 @@ class FirebaseMerchantGateway(context: Context) : MerchantGateway {
             "images" to JSONArray(product.images), "isTrending" to product.trending,
             "isNewArrival" to product.newArrival, "isDealOfTheDay" to product.deal
         )
-        if (expectedStock == null || product.stock != expectedStock) {
+        payload.put("publication", product.publication)
+        if (product.id.isNotBlank()) payload.put("expectedRevision", product.revision)
+        product.inventory?.let { inventory ->
+            val rows = inventory.rows.map { row ->
+                if (inventory.kind == "fabric") json("id" to row.id, "color" to row.color,
+                    "label" to row.label, "availableCm" to row.available)
+                else json("id" to row.id, "size" to row.size, "color" to row.color, "available" to row.available)
+            }
+            payload.put("inventory", if (inventory.kind == "fabric") json("kind" to "fabric",
+                "minCutCm" to inventory.minimum, "stepCm" to inventory.step, "rolls" to JSONArray(rows))
+            else json("kind" to "variants", "variants" to JSONArray(rows)))
+        }
+        if (product.inventory == null && (expectedStock == null || product.stock != expectedStock)) {
             payload.put("stockCount", product.stock)
             if (expectedStock != null) payload.put("expectedStockCount", expectedStock)
         }
@@ -148,7 +174,7 @@ class FirebaseMerchantGateway(context: Context) : MerchantGateway {
     override suspend fun saveSettings(settings: StoreSettings) = call("/api/merchant/settings", "PATCH", json(
         "storeName" to settings.storeName, "email" to settings.email, "mobile" to settings.mobile,
         "gstNumber" to settings.gstNumber, "address" to settings.address, "city" to settings.city,
-        "state" to settings.state, "pincode" to settings.pincode
+        "state" to settings.state, "pincode" to settings.pincode, "deliveryPincodes" to JSONArray(settings.deliveryPincodes)
     )).getJSONObject("settings").settings()
 
     private suspend fun call(path: String, method: String = "GET", payload: JSONObject? = null): JSONObject {
@@ -198,8 +224,20 @@ private fun JSONObject.product() = Product(
     occasion = optString("occasion"), careInstructions = optString("careInstructions"),
     price = optDouble("price", 0.0), originalPrice = optDouble("originalPrice", 0.0), stock = optInt("stockCount"),
     sizes = strings("sizes"), colors = objects("colors") { ProductColor(optString("name"), optString("hex")) },
-    images = strings("images"), trending = optBoolean("isTrending"), newArrival = optBoolean("isNewArrival"), deal = optBoolean("isDealOfTheDay")
+    images = strings("images"), trending = optBoolean("isTrending"), newArrival = optBoolean("isNewArrival"), deal = optBoolean("isDealOfTheDay"),
+    publication = optString("publication", "draft"), revision = optInt("stockRevision"),
+    inventory = optJSONObject("inventory")?.inventory()
 )
+private fun JSONObject.inventory(): Inventory? = when (optString("kind")) {
+    "variants" -> Inventory("variants", objects("variants") {
+        StockRow(optString("id"), size = optString("size"), color = optString("color"), available = optInt("available"))
+    })
+    "fabric" -> Inventory("fabric", objects("rolls") {
+        StockRow(optString("id"), color = optString("color"), label = optString("label"), available = optInt("availableCm"))
+    }, optInt("minCutCm"), optInt("stepCm"))
+    else -> null
+}
+
 private fun JSONObject.order(): MerchantOrder {
     val shipping = optJSONObject("shippingAddress")
     return MerchantOrder(
@@ -210,8 +248,10 @@ private fun JSONObject.order(): MerchantOrder {
         optString("paymentStatus"), optString("orderStatus"),
         objects("items") {
             OrderLine(optString("productName", optString("name", "Product")), optInt("quantity"),
-                optDouble("price", 0.0), listOf("selectedSize", "selectedColor").joinAddress(this))
-        }
+                optDouble("price", 0.0), listOf("selectedSize", "selectedColor").joinAddress(this),
+                optInt("cutLengthCm").takeIf { it > 0 }, optInt("lineTotalPaise", -1).takeIf { it >= 0 }, optString("rollLabel"))
+        }, cutState = if (isNull("cutState")) "" else optString("cutState"),
+        shopName = optJSONObject("receipt")?.optString("storeName").orEmpty()
     )
 }
 private fun List<String>.joinAddress(source: JSONObject?) =
@@ -222,5 +262,5 @@ private fun JSONObject.customer() = MerchantCustomer(
 )
 private fun JSONObject.settings() = StoreSettings(
     optString("storeName"), optString("email"), optString("mobile"), optString("gstNumber"),
-    optString("address"), optString("city"), optString("state"), optString("pincode")
+    optString("address"), optString("city"), optString("state"), optString("pincode"), strings("deliveryPincodes")
 )

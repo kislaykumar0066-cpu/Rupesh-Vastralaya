@@ -10,7 +10,6 @@ interface CategoryCard {
   image: string;
   bgGradient: string;
   popularItems: string[];
-  itemCount: string;
 }
 
 const CATEGORIES: CategoryCard[] = [
@@ -21,7 +20,6 @@ const CATEGORIES: CategoryCard[] = [
     image: 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=600&q=80',
     bgGradient: 'from-rose-500/10 via-pink-500/5 to-transparent',
     popularItems: ['Banarasi Silk', 'Velvet Lehengas', 'Chanderi Suits', 'Shararas'],
-    itemCount: '500+ Designs In Store'
   },
   {
     name: 'Gents Wear',
@@ -30,7 +28,6 @@ const CATEGORIES: CategoryCard[] = [
     image: 'https://images.unsplash.com/photo-1507679799987-c73779587ccf?auto=format&fit=crop&w=600&q=80',
     bgGradient: 'from-blue-500/10 via-indigo-500/5 to-transparent',
     popularItems: ['Heritage Sherwanis', 'Nehru Jackets', 'Raymond Suits', 'Pure Cotton Shirts'],
-    itemCount: '400+ Styles In Store'
   },
   {
     name: 'Kids Wear',
@@ -39,12 +36,11 @@ const CATEGORIES: CategoryCard[] = [
     image: 'https://images.unsplash.com/photo-1518831959646-742c3a14ebf7?auto=format&fit=crop&w=600&q=80',
     bgGradient: 'from-amber-500/10 via-yellow-500/5 to-transparent',
     popularItems: ['Boys Dhoti Sets', 'Girls Lehengas', 'Cotton Kurta Pyjama', 'Party Frocks'],
-    itemCount: '250+ Varieties In Store'
   }
 ];
 
 export const CategoryShowcase: React.FC = () => {
-  const { setSelectedCategory, setCurrentView } = useShop();
+  const { products, setSelectedCategory, setCurrentView } = useShop();
 
   const handleSelect = (category: ProductCategory) => {
     setSelectedCategory(category);
@@ -69,7 +65,7 @@ export const CategoryShowcase: React.FC = () => {
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-1 sm:mt-0">
-            Handpicked quality directly from our Shubhai Chowk showroom
+            Browse the collections from Rupesh and participating shops
           </p>
         </div>
 
@@ -95,7 +91,7 @@ export const CategoryShowcase: React.FC = () => {
                     />
                   </div>
                   <span className="text-[11px] font-bold bg-white text-slate-700 px-2.5 py-1 rounded-full shadow-sm border border-slate-200">
-                    {cat.itemCount}
+                    {products.filter((product) => product.category === cat.name).length} listings
                   </span>
                 </div>
 

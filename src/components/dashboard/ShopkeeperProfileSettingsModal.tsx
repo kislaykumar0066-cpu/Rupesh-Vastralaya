@@ -38,6 +38,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
     address: storeSettings.address,
     city: storeSettings.city,
     pincode: storeSettings.pincode,
+    deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
   });
 
   useEffect(() => {
@@ -49,6 +50,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
       address: storeSettings.address,
       city: storeSettings.city,
       pincode: storeSettings.pincode,
+      deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
     });
   }, [storeSettings, isAdminSettingsModalOpen]);
 
@@ -76,6 +78,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
       address: storeForm.address.trim(),
       city: storeForm.city.trim(),
       pincode: storeForm.pincode.trim(),
+      deliveryPincodes: storeForm.deliveryPincodes.split(/[,\s]+/).filter(Boolean),
     });
 
     setIsSaving(false);
@@ -154,6 +157,10 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
           {/* TAB 1: STORE & CONTACT SETTINGS */}
           {activeTab === 'store' && (
             <form onSubmit={handleSaveStoreSettings} className="space-y-4">
+              <label className="block text-sm font-bold text-slate-800">Delivery PIN codes
+                <input value={storeForm.deliveryPincodes} onChange={(e) => setStoreForm({ ...storeForm, deliveryPincodes: e.target.value })}
+                  placeholder="844102, 844101" className="mt-1 w-full rounded-lg border border-slate-300 p-2 font-normal" />
+              </label>
               <div className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-brand-900 text-xs flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <p>
