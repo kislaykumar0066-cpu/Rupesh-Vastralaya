@@ -1,18 +1,79 @@
-import type { Inventory } from '../../types';
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { Camera, X } from 'lucide-react';
+import type { Inventory, VariantPhotoUpload, VariantStock } from '../../types';
+import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/variantPhotoEditor';
 
-const input = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm';
+const input = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm read-only:bg-slate-100';
+const colorKey = (color: string) => color.trim().toLowerCase();
+const newVariant = (): VariantStock => ({ id: crypto.randomUUID(), size: '', color: '', available: 0 });
 
-export function InventoryFields({ value, onChange, lockType = false }: {
+type Props = {
   value?: Inventory;
-  onChange: (value?: Inventory) => void;
+  onChange: Dispatch<SetStateAction<Inventory | undefined>>;
   lockType?: boolean;
-}) {
+  lockedVariantIds?: ReadonlySet<string>;
+  photoUrls: Readonly<Record<string, string>>;
+  onUploads: Dispatch<SetStateAction<Record<string, string>>>;
+  onPreparing: (preparing: boolean) => void;
+  disabled?: boolean;
+};
+
+export function VariantStockSummary({ variants }: { variants: VariantStock[] }) {
+  const sizes = new Map<string, string>();
+  for (const { size } of variants) {
+    const name = size.trim();
+    if (name && !sizes.has(name.toLowerCase())) sizes.set(name.toLowerCase(), name);
+  }
+  const total = variants.reduce((sum, row) => sum + row.available, 0);
   return (
-    <fieldset className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <dl aria-label="Variant stock summary" aria-live="polite" className="col-span-full grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div>
+        <dt className="font-semibold text-slate-600">Total stock</dt>
+        <dd className="mt-1 text-sm font-bold text-slate-900">{total.toLocaleString('en-IN')} {total === 1 ? 'item' : 'items'}</dd>
+      </div>
+      <div>
+        <dt className="font-semibold text-slate-600">Listed sizes</dt>
+        <dd className="mt-1 break-words text-sm font-bold text-slate-900">{[...sizes.values()].join(', ') || 'No sizes listed'}</dd>
+      </div>
+    </dl>
+  );
+}
+
+export function InventoryFields({ value, onChange, lockType = false, lockedVariantIds,
+  photoUrls, onUploads, onPreparing, disabled = false }: Props) {
+  const [preparingRow, setPreparingRow] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<{ id: string; message: string } | null>(null);
+  const updateVariant = (id: string, update: (row: VariantStock) => VariantStock) => onChange((current) =>
+    current?.kind === 'variants' ? { ...current, variants: current.variants.map((row) => row.id === id ? update(row) : row) } : current);
+
+  async function addPhotos(row: VariantStock, files: File[]) {
+    if (!files.length || preparingRow) return;
+    setPhotoError(null);
+    if ((row.photoIds?.length ?? 0) + files.length > PHOTOS_PER_VARIANT) {
+      setPhotoError({ id: row.id, message: 'A variant can have up to six photos. Remove a photo before adding another.' });
+      return;
+    }
+    setPreparingRow(row.id);
+    onPreparing(true);
+    try {
+      const uploads: VariantPhotoUpload[] = [];
+      for (const file of files) uploads.push(await prepareVariantPhoto(file));
+      onUploads((previous) => ({ ...previous, ...Object.fromEntries(uploads.map(({ id, dataUrl }) => [id, dataUrl])) }));
+      updateVariant(row.id, (current) => ({ ...current, photoIds: [...(current.photoIds ?? []), ...uploads.map(({ id }) => id)] }));
+    } catch (error) {
+      setPhotoError({ id: row.id, message: error instanceof Error ? error.message : 'The photo could not be prepared.' });
+    } finally {
+      onPreparing(false);
+      setPreparingRow(null);
+    }
+  }
+
+  return (
+    <fieldset disabled={disabled || preparingRow !== null} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
       <legend className="px-1 font-bold text-slate-800">Inventory</legend>
       <label className="block font-semibold">Sold by
         <select disabled={lockType} className={input} value={value?.kind || 'piece'} onChange={(event) => {
-          if (event.target.value === 'variants') onChange({ kind: 'variants', variants: [] });
+          if (event.target.value === 'variants') onChange({ kind: 'variants', variants: [newVariant()] });
           else if (event.target.value === 'fabric') onChange({ kind: 'fabric', minCutCm: 100, stepCm: 25, rolls: [] });
           else onChange(undefined);
         }}>
@@ -22,14 +83,77 @@ export function InventoryFields({ value, onChange, lockType = false }: {
         </select>
       </label>
       {value?.kind === 'variants' && <>
-        {value.variants.map((row, i) => <div key={row.id} className="grid grid-cols-3 gap-2">
-          <label>Size<input className={input} value={row.size} onChange={(e) => onChange({ ...value, variants: value.variants.map((v, j) => j === i ? { ...v, size: e.target.value } : v) })} /></label>
-          <label>Colour<input className={input} value={row.color} onChange={(e) => onChange({ ...value, variants: value.variants.map((v, j) => j === i ? { ...v, color: e.target.value } : v) })} /></label>
-          <label>Available<input type="number" min="0" step="1" required className={input} value={row.available} onChange={(e) => onChange({ ...value, variants: value.variants.map((v, j) => j === i ? { ...v, available: Number(e.target.value) } : v) })} /></label>
-        </div>)}
-        <button type="button" className="text-sm font-bold text-brand-700" onClick={() => onChange({ ...value,
-          variants: [...value.variants, { id: crypto.randomUUID(), size: '', color: '', available: 0 }],
-        })}>Add variant</button>
+        <p className="text-slate-600">Set each variant’s size, colour, stock and photos here. Sizes in the same colour can share photos.</p>
+        {value.variants.map((row, index) => {
+          const option = optionLabel(row, 'variant ' + (index + 1));
+          const saved = lockedVariantIds?.has(row.id);
+          const sameColour = value.variants.filter((other) =>
+            other.id !== row.id && colorKey(other.color) === colorKey(row.color) && other.photoIds?.length);
+          return (
+            <div key={row.id} role="group" aria-label={'Variant ' + (index + 1)} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="grid grid-cols-3 gap-2">
+                <label>Size<input className={input} maxLength={60} readOnly={saved} value={row.size}
+                  onChange={(event) => { const size = event.target.value; updateVariant(row.id, (v) => ({ ...v, size })); }} /></label>
+                <label>Colour<input className={input} maxLength={60} readOnly={saved} value={row.color} onChange={(event) => {
+                  const color = event.target.value;
+                  updateVariant(row.id, (v) => ({
+                    ...v, color, ...(colorKey(color) === colorKey(v.color) ? {} : { photoIds: [] }),
+                  }));
+                }} /></label>
+                <label>Available<input type="number" min="0" max="100000" step="1" required className={input} value={row.available}
+                  onChange={(event) => { const available = Number(event.target.value); updateVariant(row.id, (v) => ({ ...v, available })); }} /></label>
+              </div>
+              {Boolean(row.photoIds?.length) && <ul aria-label={'Photos for ' + option} className="flex flex-wrap gap-2">
+                {row.photoIds!.map((id, photoIndex) => (
+                  <li key={id} className="relative w-16">
+                    {photoUrls[id] && <img alt={'Photo ' + (photoIndex + 1) + ' for ' + option} src={photoUrls[id]} loading="lazy"
+                      className="h-20 w-16 rounded-md border border-slate-200 bg-slate-100 object-cover" />}
+                    <button type="button" aria-label={'Remove photo ' + (photoIndex + 1) + ' for ' + option}
+                      onClick={() => updateVariant(row.id, (v) => ({ ...v, photoIds: v.photoIds?.filter((photoId) => photoId !== id) }))}
+                      className="absolute right-0.5 top-0.5 rounded-full bg-white p-1.5 text-slate-700 shadow hover:text-rose-700">
+                      <X aria-hidden="true" className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-brand-200 px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-within:ring-2 focus-within:ring-brand-500">
+                  <Camera className="h-4 w-4" aria-hidden="true" />
+                  <span>{preparingRow === row.id ? 'Preparing photos…' : 'Upload photos'}</span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only"
+                    aria-label={'Upload photos for variant ' + (index + 1)}
+                    disabled={(row.photoIds?.length ?? 0) >= PHOTOS_PER_VARIANT}
+                    onChange={(event) => {
+                      const files = [...(event.target.files ?? [])];
+                      event.target.value = '';
+                      void addPhotos(row, files);
+                    }} />
+                </label>
+                {sameColour.length > 0 && <select aria-label={'Reuse photos for variant ' + (index + 1)}
+                  className="min-h-10 min-w-0 max-w-full rounded-lg border border-slate-300 px-2 text-sm text-slate-700" value=""
+                  onChange={(event) => {
+                    const source = sameColour.find((other) => other.id === event.target.value);
+                    if (source?.photoIds) {
+                      setPhotoError(null);
+                      updateVariant(row.id, (v) => ({ ...v, photoIds: [...source.photoIds!] }));
+                    }
+                  }}>
+                  <option value="" disabled>Reuse same-colour photos</option>
+                  {sameColour.map((other) => <option key={other.id} value={other.id}>{optionLabel(other, 'Same colour')} ({other.photoIds?.length})</option>)}
+                </select>}
+                {!saved && <button type="button" className="min-h-10 px-2 text-xs font-semibold text-slate-600 hover:text-rose-700"
+                  onClick={() => onChange((current) => current?.kind === 'variants'
+                    ? { ...current, variants: current.variants.filter((variant) => variant.id !== row.id) } : current)}>Remove variant</button>}
+              </div>
+              {preparingRow === row.id && <p role="status" className="text-slate-600">Preparing images for {option}.</p>}
+              {photoError?.id === row.id && <p role="alert" className="text-sm font-medium text-rose-700">{photoError.message}</p>}
+            </div>
+          );
+        })}
+        <button type="button" disabled={value.variants.length >= 80} className="min-h-10 text-sm font-bold text-brand-700 disabled:opacity-40"
+          onClick={() => onChange((current) => current?.kind === 'variants' ? { ...current, variants: [...current.variants, newVariant()] } : current)}>
+          Add variant
+        </button>
       </>}
       {value?.kind === 'fabric' && <>
         <div className="grid grid-cols-2 gap-2">

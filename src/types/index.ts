@@ -1,6 +1,7 @@
 export type ProductCategory = 'Ladies Wear' | 'Gents Wear' | 'Kids Wear';
 
-export interface VariantStock { id: string; size: string; color: string; available: number }
+export interface VariantStock { id: string; size: string; color: string; available: number; photoIds?: string[] }
+export interface VariantPhotoUpload { id: string; dataUrl: string }
 export interface FabricRoll { id: string; label: string; color: string; availableCm: number }
 export type Inventory =
   | { kind: 'variants'; variants: VariantStock[] }
@@ -16,6 +17,7 @@ export interface Product {
   publishedAt?: string;
   stockRevision?: number;
   inventory?: Inventory;
+  variantPhotoUrls?: Record<string, string>;
   name: string;
   category: ProductCategory;
   subcategory: string;
@@ -41,7 +43,13 @@ export interface Product {
   tags?: string[];
 }
 
-export type MerchantProductEdit = Partial<Product> & { expectedStockCount?: number; expectedRevision?: number };
+export type MerchantProductDraft = Omit<Product, 'id' | 'stockCount' | 'inStock' | 'sizes' | 'colors'> &
+  Partial<Pick<Product, 'stockCount' | 'inStock' | 'sizes' | 'colors'>> & { variantPhotoUploads?: VariantPhotoUpload[] };
+export type MerchantProductEdit = Partial<Product> & {
+  expectedStockCount?: number;
+  expectedRevision?: number;
+  variantPhotoUploads?: VariantPhotoUpload[];
+};
 
 export interface CartItem {
   id: string;

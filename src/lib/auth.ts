@@ -8,7 +8,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import type { Customer, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
+import type { Customer, MerchantProductDraft, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
 import { auth, googleProvider } from './firebase';
 import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
 
@@ -265,7 +265,7 @@ export const authApi = {
     });
   },
 
-  addMerchantProduct(product: Omit<Product, 'id'>) {
+  addMerchantProduct(product: MerchantProductDraft) {
     return apiRequest<{ product: Product }>('/api/merchant/products', {
       method: 'POST', body: JSON.stringify(product),
     });

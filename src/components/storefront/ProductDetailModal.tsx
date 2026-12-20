@@ -9,7 +9,7 @@ import {
   Check, 
   Sparkles
 } from 'lucide-react';
-import { cutMetres, hasSellerDelivery, PRIMARY_SHOP, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cutMetres, hasSellerDelivery, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 
 export const ProductDetailModal: React.FC = () => {
@@ -35,7 +35,7 @@ export const ProductDetailModal: React.FC = () => {
     if (selectedProduct) {
       setActiveImageIndex(0);
       const stock = selectedProduct.inventory;
-      const variant = stock?.kind === 'variants' ? stock.variants.find((row) => row.available > 0) : undefined;
+      const variant = stock?.kind === 'variants' ? (stock.variants.find((row) => row.available > 0) ?? stock.variants[0]) : undefined;
       setSelectedSize(variant?.size || selectedProduct.sizes[0] || 'Standard');
       setSelectedColor(variant?.color || selectedProduct.colors[0]?.name || 'Standard');
       setLength(stock?.kind === 'fabric' ? String(stock.minCutCm / 100) : '');
@@ -51,9 +51,33 @@ export const ProductDetailModal: React.FC = () => {
   const fabric = stock?.kind === 'fabric' ? stock : null;
   const cutLengthCm = Math.round(Number(length) * 100);
   const maxCut = fabric?.limits?.find((entry) => entry.color === (selectedProduct.colors.length ? selectedColor : ''))?.maxCm ?? 0;
-  const variantAvailable = stock?.kind === 'variants' && stock.variants.some((row) =>
-    row.size === (selectedProduct.sizes.length ? selectedSize : '') &&
-    row.color === (selectedProduct.colors.length ? selectedColor : '') && row.available > 0);
+  const selectedVariant = variantForSelection(selectedProduct, selectedSize, selectedColor);
+  const variantAvailable = Boolean(selectedVariant && selectedVariant.available > 0);
+  const gallery = variantGallery(selectedProduct, selectedVariant);
+  const visibleSizes = stock?.kind === 'variants'
+    ? [...new Set(stock.variants.filter((row) => row.color === (selectedProduct.colors.length ? selectedColor : ''))
+        .map((row) => row.size).filter(Boolean))]
+    : selectedProduct.sizes;
+  const variantLabel = selectedVariant ? selectionLabel(selectedVariant.size, selectedVariant.color) : '';
+  const imageLabel = [selectedProduct.name, variantLabel].filter(Boolean).join(' · ');
+
+  const changeColor = (color: string) => {
+    if (color === selectedColor) return;
+    setSelectedColor(color);
+    setActiveImageIndex(0);
+    if (stock?.kind === 'variants') {
+      const rows = stock.variants.filter((row) => row.color === color);
+      const choice = rows.find((row) => row.size === selectedSize) ??
+        rows.find((row) => row.available > 0) ?? rows[0];
+      setSelectedSize(choice?.size || 'Standard');
+    }
+  };
+
+  const changeSize = (size: string) => {
+    if (size === selectedSize) return;
+    setSelectedSize(size);
+    setActiveImageIndex(0);
+  };
   const canBuy = selectedProduct.inStock && (fabric
     ? /^\d+(\.\d{1,2})?$/.test(length) && cutLengthCm >= fabric.minCutCm && cutLengthCm <= maxCut && (cutLengthCm - fabric.minCutCm) % fabric.stepCm === 0
     : stock?.kind !== 'variants' || variantAvailable);
@@ -99,11 +123,11 @@ export const ProductDetailModal: React.FC = () => {
           <div className="lg:col-span-6 space-y-4">
             {/* Main Featured Image */}
             <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 shadow-inner group">
-              <img
-                src={selectedProduct.images[activeImageIndex] || selectedProduct.images[0]}
-                alt={selectedProduct.name}
+              {gallery.length > 0 && <img
+                src={gallery[activeImageIndex] || gallery[0]}
+                alt={imageLabel}
                 className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
-              />
+              />}
 
               {/* Wishlist Button Overlay */}
               <button
@@ -120,11 +144,12 @@ export const ProductDetailModal: React.FC = () => {
             </div>
 
             {/* Thumbnail selector */}
-            {selectedProduct.images.length > 1 && (
+            {gallery.length > 1 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {selectedProduct.images.map((img, idx) => (
+                {gallery.map((img, idx) => (
                   <button
-                    key={idx}
+                    key={img + ':' + idx}
+                    type="button" aria-label={'Show photo ' + (idx + 1)} aria-pressed={activeImageIndex === idx}
                     onClick={() => setActiveImageIndex(idx)}
                     className={`w-16 h-20 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
                       activeImageIndex === idx ? 'border-brand-500 shadow-md scale-95' : 'border-slate-200 opacity-70 hover:opacity-100'
@@ -203,11 +228,12 @@ export const ProductDetailModal: React.FC = () => {
                     <span className="font-bold text-slate-700">Select Colour:</span>
                     <span className="text-brand-600 font-medium">{selectedColor}</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {selectedProduct.colors.map((color) => (
                       <button
                         key={color.name}
-                        onClick={() => setSelectedColor(color.name)}
+                        type="button" aria-pressed={selectedColor === color.name}
+                        onClick={() => changeColor(color.name)}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
                           selectedColor === color.name
                             ? 'border-brand-500 bg-brand-50 text-brand-900 font-bold shadow-sm'
@@ -226,16 +252,17 @@ export const ProductDetailModal: React.FC = () => {
               )}
 
               {/* Size Selector */}
-              {selectedProduct.sizes.length > 0 && <div className="mb-4">
+              {visibleSizes.length > 0 && <div className="mb-4">
                 <div className="flex items-center justify-between text-xs mb-1.5">
                   <span className="font-bold text-slate-700">Select Size:</span>
                   <span className="text-slate-500">Need sizing help? Visit store trial room</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {selectedProduct.sizes.map((sz) => (
+                  {visibleSizes.map((sz) => (
                     <button
                       key={sz}
-                      onClick={() => setSelectedSize(sz)}
+                      type="button" aria-pressed={selectedSize === sz}
+                      onClick={() => changeSize(sz)}
                       className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
                         selectedSize === sz
                           ? 'border-brand-500 bg-brand-500 text-white font-bold shadow-sm'
@@ -249,6 +276,10 @@ export const ProductDetailModal: React.FC = () => {
               </div>
 
               }
+              {Boolean(selectedVariant?.photoIds?.length && gallery.length) && <div className="mb-4 flex items-center gap-3 rounded-lg border border-slate-200 p-2 lg:hidden">
+                <img src={gallery[0]} alt="" className="h-12 w-10 rounded object-cover" />
+                <span className="text-xs font-semibold text-slate-700">{variantLabel}</span>
+              </div>}
               {fabric && <div className="mb-4 space-y-1">
                 <label htmlFor="cut-length" className="block text-xs font-bold text-slate-700">Continuous cut length in metres</label>
                 <input id="cut-length" type="text" inputMode="decimal" value={length} onChange={(event) => setLength(event.target.value)}
@@ -263,7 +294,8 @@ export const ProductDetailModal: React.FC = () => {
               <div className="mb-4 flex items-center gap-2">
                 <span className={`w-2.5 h-2.5 rounded-full ${selectedProduct.inStock ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                 <span className="text-xs font-bold text-slate-700">
-                  {!selectedProduct.inStock ? 'Sold out' : canBuy ? 'Available' : 'Choose an available option or cut length'}
+                  {selectedVariant ? (variantAvailable ? selectedVariant.available.toLocaleString('en-IN') + ' available for this option' : 'This option is sold out')
+                    : !selectedProduct.inStock ? 'Sold out' : canBuy ? 'Available' : 'Choose an available option or cut length'}
                 </span>
               </div>
 

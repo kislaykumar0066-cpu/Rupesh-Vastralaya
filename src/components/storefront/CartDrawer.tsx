@@ -1,6 +1,6 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { cartLinePaise, cutMetres, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cartItemPhoto, cartLinePaise, cutMetres, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import type { CartItem } from '../../types';
 
 export function CartDrawer() {
@@ -41,9 +41,10 @@ export function CartDrawer() {
               <section key={seller} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h3 className="font-bold text-slate-900">{name}</h3>
                 <ul className="my-3 divide-y divide-slate-100">
-                  {items.map((item) => (
-                    <li key={item.id} className="flex gap-3 py-3">
-                      {item.product.images[0] && <img alt="" src={item.product.images[0]} className="h-16 w-14 shrink-0 rounded-lg object-cover" />}
+                  {items.map((item) => {
+                    const photo = cartItemPhoto(item);
+                    return <li key={item.id} className="flex gap-3 py-3">
+                      {photo && <img alt={[item.product.name, selectionLabel(item.selectedSize, item.selectedColor)].filter(Boolean).join(' · ')} src={photo} className="h-16 w-14 shrink-0 rounded-lg object-cover" />}
                       <div className="min-w-0 flex-1">
                         <p className="break-words text-sm font-semibold">{item.product.name}</p>
                         <p className="text-xs text-slate-600">{selectionLabel(item.selectedSize, item.selectedColor)}</p>
@@ -61,8 +62,8 @@ export function CartDrawer() {
                       </div>
                       <button type="button" className="self-start p-1 text-slate-500 hover:text-rose-700" aria-label={'Remove ' + item.product.name}
                         onClick={() => removeFromCart(item.id)}><Trash2 className="h-4 w-4" /></button>
-                    </li>
-                  ))}
+                    </li>;
+                  })}
                 </ul>
                 {blocked && <p className="mb-2 text-sm text-rose-700">Remove unavailable items to check out with this seller.</p>}
                 <button type="button" disabled={blocked} className="flex w-full items-center justify-between gap-2 rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"

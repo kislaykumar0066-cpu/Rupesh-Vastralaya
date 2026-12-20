@@ -42,7 +42,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { InventoryFields } from './InventoryFields';
+import { InventoryFields, VariantStockSummary } from './InventoryFields';
+import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
 import { authApi } from '../../lib/auth';
@@ -368,8 +369,14 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [newInventory, setNewInventory] = useState<Inventory>();
   const [newPublication, setNewPublication] = useState<'published' | 'draft'>('published');
+  const [newVariantUploads, setNewVariantUploads] = useState<Record<string, string>>({});
+  const [editVariantUploads, setEditVariantUploads] = useState<Record<string, string>>({});
+  const [preparingVariantPhotos, setPreparingVariantPhotos] = useState(false);
+  const [variantFormError, setVariantFormError] = useState<string | null>(null);
   const [editingTyped, setEditingTyped] = useState(false);
   const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
+  const savedProduct = editingProduct ? products.find((product) => product.id === editingProduct.id) : undefined;
+  const lockedVariantIds = new Set(savedProduct?.inventory?.kind === 'variants' ? savedProduct.inventory.variants.map((row) => row.id) : []);
 
   // Add Product Image Upload & AI Studio Enhancement State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -511,6 +518,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     });
     setNewInventory(undefined);
     setNewPublication('published');
+    setNewVariantUploads({});
+    setVariantFormError(null);
     setUploadedFileName('');
     setRawUploadedImage('');
     setPreviewImage('');
@@ -525,8 +534,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   // Handle Add Product Submit
   const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingProduct) return;
-    if (!previewImage) {
+    if (isSavingProduct || preparingVariantPhotos) return;
+    const photoUploads = variantUploads(newInventory, newVariantUploads);
+    const photoProblem = variantPhotoError(newInventory, newPublication, photoUploads);
+    setVariantFormError(photoProblem);
+    if (photoProblem) return;
+    if (newInventory?.kind !== 'variants' && newPublication === 'published' && !previewImage) {
       setImageUploadError('Please upload a garment image from your gallery or device.');
       return;
     }
@@ -544,12 +557,14 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       discountPercent: discount > 0 ? discount : 0,
       rating: 4.8,
       ratingCount: 1,
-      images: [previewImage],
-      inStock: Number(newProductForm.stockCount) > 0,
-      stockCount: Number(newProductForm.stockCount),
-      sizes: sizesArray.length ? sizesArray : ['Free Size'],
-      colors: newProductForm.colorName.trim() ? [{ name: newProductForm.colorName, hex: newProductForm.colorHex }] : [],
+      images: newInventory?.kind !== 'variants' && previewImage ? [previewImage] : [],
+      ...(!newInventory && {
+        stockCount: Number(newProductForm.stockCount),
+        sizes: sizesArray.length ? sizesArray : ['Free Size'],
+        colors: newProductForm.colorName.trim() ? [{ name: newProductForm.colorName, hex: newProductForm.colorHex }] : [],
+      }),
       inventory: newInventory,
+      variantPhotoUploads: photoUploads,
       publication: newPublication,
       description: newProductForm.description,
       features: [],
@@ -570,7 +585,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   // Handle Edit Product Submit
   const handleEditProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProduct || isSavingProduct) return;
+    if (!editingProduct || isSavingProduct || preparingVariantPhotos) return;
+    const photoUploads = variantUploads(editingProduct.inventory, editVariantUploads);
+    const photoProblem = variantPhotoError(editingProduct.inventory, editingProduct.publication ?? 'draft', photoUploads,
+      savedProduct?.inventory, savedProduct?.publication);
+    setVariantFormError(photoProblem);
+    if (photoProblem) return;
 
     const price = Number(editingProduct.price);
     const originalPrice = Number(editingProduct.originalPrice);
@@ -585,6 +605,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       originalPrice,
       discountPercent: discount > 0 ? discount : 0,
       inventory: editingProduct.inventory,
+      variantPhotoUploads: photoUploads,
       publication: editingProduct.publication,
       expectedRevision: editingProduct.stockRevision ?? 0,
       ...(!editingProduct.inventory && editingProduct.stockCount !== editingProduct.expectedStockCount && {
@@ -597,7 +618,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     });
 
     setIsSavingProduct(false);
-    if (saved) setEditingProduct(null);
+    if (saved) { setEditingProduct(null); setEditVariantUploads({}); setVariantFormError(null); }
   };
 
   return (
@@ -1314,7 +1335,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => { setEditingTyped(Boolean(p.inventory)); setEditingProduct({ ...p, expectedStockCount: p.stockCount }); }}
+                            onClick={() => { setEditVariantUploads({}); setVariantFormError(null); setEditingTyped(Boolean(p.inventory)); setEditingProduct({ ...p, expectedStockCount: p.stockCount }); }}
                             className="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
                             title="Edit Product"
                           >
@@ -1998,6 +2019,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       {isAddProductOpen && (
         <div
           onClick={() => {
+            if (preparingVariantPhotos || isSavingProduct) return;
             setIsAddProductOpen(false);
             resetAddProductModal();
           }}
@@ -2005,10 +2027,11 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 relative"
+            role="dialog" aria-modal="true" aria-labelledby="add-product-heading"
+            className="relative max-h-[calc(100dvh-1rem)] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6"
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <h3 id="add-product-heading" className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <Plus className="w-5 h-5 text-brand-600" />
                 Add New Garment to Catalogue
               </h3>
@@ -2017,6 +2040,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   setIsAddProductOpen(false);
                   resetAddProductModal();
                 }}
+                aria-label="Close Add Product" disabled={preparingVariantPhotos || isSavingProduct}
                 className="p-1 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-5 h-5" />
@@ -2024,7 +2048,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleAddProductSubmit} className="space-y-4 text-xs">
-              <InventoryFields value={newInventory} onChange={setNewInventory} />
+              <InventoryFields value={newInventory} onChange={setNewInventory} photoUrls={newVariantUploads}
+                onUploads={setNewVariantUploads} onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={newPublication} onChange={(e) => setNewPublication(e.target.value as 'draft' | 'published')}>
                   <option value="published">Save and publish to Explorer</option><option value="draft">Save private draft</option>
@@ -2090,12 +2115,13 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>
 
+                {newInventory?.kind === 'variants' && <VariantStockSummary variants={newInventory.variants} />}
+                {!newInventory && <>
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Initial Stock Quantity</label>
                   <input
                     type="number"
                     required
-                    disabled={Boolean(newInventory)}
                     value={newProductForm.stockCount}
                     onChange={(e) => setNewProductForm({ ...newProductForm, stockCount: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
@@ -2113,8 +2139,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>
 
-                {/* Direct File Upload + Real-Time Thumbnail Preview + AI Studio Enhancer */}
-                <div className="sm:col-span-2 space-y-2.5">
+                </>}
+                {/* Product-wide photo for pieces and fabric */}
+                {newInventory?.kind !== 'variants' && <div className="sm:col-span-2 space-y-2.5">
                   <label className="font-bold text-slate-700 block">
                     Upload Image from Gallery / Device
                   </label>
@@ -2267,7 +2294,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       {imageUploadError}
                     </p>
                   )}
-                </div>
+                </div>}
 
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Fabric Type</label>
@@ -2290,6 +2317,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 </div>
               </div>
 
+              {variantFormError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700">{variantFormError}</p>}
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
@@ -2297,14 +2325,15 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                     setIsAddProductOpen(false);
                     resetAddProductModal();
                   }}
+                  disabled={preparingVariantPhotos || isSavingProduct}
                   className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingProduct}
-                  className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow"
+                  disabled={isSavingProduct || preparingVariantPhotos}
+                  className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow disabled:opacity-50"
                 >
                   Save to Catalogue
                 </button>
@@ -2319,14 +2348,16 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       {/* ======================================================== */}
       {editingProduct && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 relative">
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-product-heading"
+            className="relative max-h-[calc(100dvh-1rem)] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h3 id="edit-product-heading" className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Edit3 className="w-4 h-4 text-brand-600" />
                 Edit Garment: {editingProduct.name}
               </h3>
               <button
                 onClick={() => setEditingProduct(null)}
+                aria-label="Close Edit Product" disabled={preparingVariantPhotos || isSavingProduct}
                 className="p-1 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-5 h-5" />
@@ -2334,7 +2365,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
-              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} onChange={(inventory) => setEditingProduct({ ...editingProduct, inventory })} />
+              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedVariantIds={lockedVariantIds}
+                onChange={(update) => setEditingProduct((current) => current ? {
+                  ...current, inventory: typeof update === 'function' ? update(current.inventory) : update,
+                } : current)}
+                photoUrls={{ ...editingProduct.variantPhotoUrls, ...editVariantUploads }} onUploads={setEditVariantUploads}
+                onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={editingProduct.publication || 'draft'}
                   onChange={(e) => setEditingProduct({ ...editingProduct, publication: e.target.value as 'draft' | 'published' })}>
@@ -2375,17 +2411,17 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>
 
-                <div>
+                {editingProduct.inventory?.kind === 'variants' && <VariantStockSummary variants={editingProduct.inventory.variants} />}
+                {!editingProduct.inventory && <div>
                   <label className="font-bold text-slate-700 block mb-1">Stock Quantity</label>
                   <input
                     type="number"
                     required
-                    disabled={Boolean(editingProduct.inventory)}
                     value={editingProduct.stockCount}
                     onChange={(e) => setEditingProduct({ ...editingProduct, stockCount: Number(e.target.value) })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
                   />
-                </div>
+                </div>}
 
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Fabric</label>
@@ -2408,17 +2444,19 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 />
               </div>
 
+              {variantFormError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700">{variantFormError}</p>}
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditingProduct(null)}
+                  disabled={preparingVariantPhotos || isSavingProduct}
                   className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingProduct}
+                  disabled={isSavingProduct || preparingVariantPhotos}
                   className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold shadow"
                 >
                   Save Changes

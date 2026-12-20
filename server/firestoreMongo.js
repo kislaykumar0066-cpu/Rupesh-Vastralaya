@@ -105,6 +105,7 @@ export function connectMongoFirestore({ host, databaseId, credential, useMetadat
     runTransaction: (operation) => client.withSession((session) => session.withTransaction(() => operation({
       get: (ref) => ref.get(session),
       set: (ref, fields) => ref.set(fields, { session }),
+      delete: (ref) => ref.delete(session),
     }), { timeoutMS: 20000 })),
     batch() {
       const operations = [];

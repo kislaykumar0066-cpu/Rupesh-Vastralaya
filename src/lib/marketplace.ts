@@ -1,4 +1,4 @@
-import type { CartItem, Order, OrderAction, Product } from '../types';
+import type { CartItem, Order, OrderAction, Product, VariantStock } from '../types';
 
 export const PRIMARY_SHOP = 'rupesh-vastralaya';
 export const sellerIdOf = (product: Product) => product.sellerId || PRIMARY_SHOP;
@@ -35,6 +35,24 @@ export const cartLinePaise = (item: CartItem) => {
 
 export const selectionLabel = (size: string, color: string) =>
   [size, color].filter((label) => label && label !== 'Standard').join(' · ');
+
+export function variantForSelection(product: Product, size: string, color: string): VariantStock | undefined {
+  if (product.inventory?.kind !== 'variants') return;
+  return product.inventory.variants.find((row) =>
+    row.size === (product.sizes.length ? size : '') && row.color === (product.colors.length ? color : ''));
+}
+
+export function variantGallery(product: Product, variant?: VariantStock): string[] {
+  const photos = variant?.photoIds?.flatMap((id) => {
+    const url = product.variantPhotoUrls?.[id];
+    return url ? [url] : [];
+  });
+  return photos?.length ? photos : product.images;
+}
+
+export function cartItemPhoto({ product, selectedSize, selectedColor }: CartItem): string | undefined {
+  return variantGallery(product, variantForSelection(product, selectedSize, selectedColor))[0];
+}
 
 export function actionsFor(order: Order): OrderAction[] {
   if (['Cancelled', 'Delivered'].includes(order.orderStatus)) return [];

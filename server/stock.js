@@ -1,3 +1,5 @@
+import { variantPhotoIds } from './variantPhotos.js';
+
 const own = (obj, key) => Object.hasOwn(obj, key);
 const keyPattern = /^[a-zA-Z0-9_-]{1,60}$/;
 const integer = (value, min, max = 1000000) => Number.isSafeInteger(value) && value >= min && value <= max;
@@ -75,7 +77,8 @@ export function editStock(input, current, product, fail) {
     const combination = JSON.stringify([size.toLowerCase(), color.toLowerCase()]);
     if (combinations.has(combination)) fail('Enter each size and colour combination once.');
     combinations.add(combination);
-    return { id: entry.id, size, color, available: entry.available };
+    const photos = own(entry, 'photoIds') ? variantPhotoIds(entry.photoIds, fail) : previous?.photoIds;
+    return { id: entry.id, size, color, available: entry.available, ...(photos ? { photoIds: photos } : {}) };
   });
   if (new Set(normalized.map((row) => Boolean(row.color))).size > 1 ||
     (!fabric && new Set(normalized.map((row) => Boolean(row.size))).size > 1)) {

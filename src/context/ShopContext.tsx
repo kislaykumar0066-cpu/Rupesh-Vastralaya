@@ -4,6 +4,7 @@ import {
   Order, 
   Customer, 
   CartItem, 
+  MerchantProductDraft,
   MerchantProductEdit,
   OrderAction,
   ProductCategory, 
@@ -66,7 +67,7 @@ interface ShopContextType {
   products: Product[];
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
-  addProduct: (product: Omit<Product, 'id'>) => Promise<boolean>;
+  addProduct: (product: MerchantProductDraft) => Promise<boolean>;
   updateProduct: (id: string, updates: MerchantProductEdit) => Promise<boolean>;
   deleteProduct: (id: string) => Promise<boolean>;
   updateStock: (id: string, delta: -1 | 1) => Promise<boolean>;
@@ -547,7 +548,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   };
 
   // Product CRUD
-  const addProduct = async (newProduct: Omit<Product, 'id'>) => {
+  const addProduct = async (newProduct: MerchantProductDraft) => {
     try {
       const { product } = await authApi.addMerchantProduct(newProduct);
       setMerchantProducts((previous) => [product, ...previous]);

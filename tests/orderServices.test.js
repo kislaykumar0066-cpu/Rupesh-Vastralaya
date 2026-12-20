@@ -31,6 +31,7 @@ function firestoreFixture() {
             async set(row) {
               docs.set(id, structuredClone(row));
             },
+            async delete() { docs.delete(id); },
           };
         },
         where(_field, _operator, value) {
@@ -51,6 +52,7 @@ function firestoreFixture() {
           set(ref, row) {
             writes.push(() => ref.set(row));
           },
+          delete(ref) { writes.push(() => ref.delete()); },
         });
         for (const write of writes) await write();
         return value;
@@ -159,6 +161,8 @@ test('Sheets retries retain the same event ID and cannot send simultaneously', a
 });
 
 
+const fixturePhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/io0AAAAASUVORK5CYII=';
+
 async function marketplaceFixture() {
   const firestore = firestoreFixture();
   let suspended = false;
@@ -175,14 +179,18 @@ async function marketplaceFixture() {
   });
   const fixtures = new Map();
   const express = {
-    get() {}, patch() {}, delete() {},
+    get() {}, delete() {},
     post(path, ...handlers) { fixtures.set(path, handlers.at(-1)); },
+    patch(path, ...handlers) { fixtures.set(path, handlers.at(-1)); },
   };
   const noop = () => {};
   merchantWorkspace.mount(express, { productBody: noop, requireAuth: noop, requireAdmin: noop });
   const add = (workspace, body) => new Promise((resolve, reject) => fixtures.get('/api/merchant/products')({
     auth: { workspace }, body: JSON.parse(JSON.stringify({ name: 'Blue cotton', category: 'Ladies Wear', stockCount: 0, price: 320, publication: 'published', ...body })),
   }, { status() { return this; }, json: resolve }, reject));
+  const edit = (workspace, id, body) => new Promise((resolve, reject) => fixtures.get('/api/merchant/products/:id')({
+    auth: { workspace }, params: { id }, body: JSON.parse(JSON.stringify(body)),
+  }, { json: resolve }, reject));
   await merchantWorkspace.settings.doc('seller-a').set({ storeName: 'Shop A', deliveryPincodes: ['844102'] });
   await merchantWorkspace.settings.doc('seller-b').set({ storeName: 'Shop B', deliveryPincodes: ['844102'] });
   const fabric = await add('seller-a', {
@@ -191,11 +199,12 @@ async function marketplaceFixture() {
       { id: 'roll-two', label: 'Roll 2', color: 'Blue', availableCm: 150 },
     ] },
   });
+  const sharedPhoto = randomUUID();
   const shirt = await add('seller-b', {
     name: 'Shirt', inventory: { kind: 'variants', variants: [
-      { id: 'm-blue', size: 'M', color: 'Blue', available: 1 },
-      { id: 'l-blue', size: 'L', color: 'Blue', available: 2 },
-    ] },
+      { id: 'm-blue', size: 'M', color: 'Blue', available: 1, photoIds: [sharedPhoto] },
+      { id: 'l-blue', size: 'L', color: 'Blue', available: 2, photoIds: [sharedPhoto] },
+    ] }, variantPhotoUploads: [{ id: sharedPhoto, dataUrl: fixturePhoto }],
   });
   const placeCut = (lengthCm, overrides = {}, buyer = user, key = randomUUID()) =>
     service.placeOrder({ user: buyer, key, input: checkout({
@@ -203,7 +212,7 @@ async function marketplaceFixture() {
       items: [{ productId: fabric.product.id, quantity: 1, selectedColor: 'Blue', cutLengthCm: lengthCm }],
       ...overrides,
     }) });
-  return { service, firestore, add, merchantWorkspace, placeCut, fabric, shirt, suspend: () => { suspended = true; } };
+  return { service, firestore, add, edit, merchantWorkspace, placeCut, fabric, shirt, suspend: () => { suspended = true; } };
 }
 
 test('public catalog omits drafts and exposes the longest cut instead of internal rolls', async () => {
@@ -276,4 +285,69 @@ test('cancellation releases the reserved continuous length once before cutting',
   await Promise.all([service.updateStatus(order.id, 'Cancelled', 'seller-a'), service.updateStatus(order.id, 'Cancelled', 'seller-a')]);
   const [product] = await merchantWorkspace.readProducts('seller-a');
   assert.deepEqual(product.inventory.rolls.map((roll) => roll.availableCm), [200, 150]);
+});
+
+
+test('published variants each require an assigned photo. Draft photos stay private', async () => {
+  const { merchantWorkspace, add, edit } = await marketplaceFixture();
+  const blue = randomUUID();
+  const red = randomUUID();
+  const inventory = { kind: 'variants', variants: [
+    { id: 's-blue', size: 'S', color: 'Blue', available: 3, photoIds: [blue] },
+    { id: 'l-blue', size: 'L', color: 'Blue', available: 2, photoIds: [blue] },
+    { id: 'l-red', size: 'L', color: 'Red', available: 0, photoIds: [] },
+  ] };
+  const body = { name: 'Dress', inventory, variantPhotoUploads: [{ id: blue, dataUrl: fixturePhoto }] };
+  await assert.rejects(add('seller-a', body), { status: 400, code: 'VARIANT_PHOTO_REQUIRED' });
+  const { product } = await add('seller-a', { ...body, publication: 'draft', stockCount: 99, sizes: ['XXL'] });
+  assert.equal(product.stockCount, 5);
+  assert.deepEqual(product.sizes, ['S', 'L']);
+  assert.match(product.variantPhotoUrls[blue], /^\/api\/merchant\//);
+  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-a', product.id, blue), { status: 404 });
+  assert.equal((await merchantWorkspace.getVariantPhoto('seller-a', product.id, blue, false)).type, 'image/png');
+  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', product.id, blue, false), { status: 404 });
+
+  inventory.variants[2].photoIds = [red];
+  const { product: live } = await edit('seller-a', product.id, {
+    inventory, expectedRevision: product.stockRevision, publication: 'published', variantPhotoUploads: [{ id: red, dataUrl: fixturePhoto }],
+  });
+  const listing = (await merchantWorkspace.publicProducts('seller-a', 'Fallback')).find((row) => row.sourceId === live.id);
+  assert.equal(listing.images[0], listing.variantPhotoUrls[blue]);
+  assert.deepEqual(listing.inventory.variants.slice(0, 2).map((row) => row.photoIds[0]), [blue, blue]);
+  assert.notEqual(listing.variantPhotoUrls[blue], listing.variantPhotoUrls[red]);
+  assert.equal((await merchantWorkspace.getVariantPhoto('seller-a', product.id, red)).type, 'image/png');
+});
+
+test('variant photos survive older edits, reject foreign reuse, and follow the ordered variant', async () => {
+  const { service, add, edit, merchantWorkspace, shirt } = await marketplaceFixture();
+  const original = shirt.product.inventory.variants[0].photoIds[0];
+  const black = randomUUID();
+  const rows = shirt.product.inventory.variants.map(({ photoIds, ...row }) => row);
+  rows.push({ id: 's-black', size: 'S', color: 'Black', available: 5, photoIds: [original] });
+  const changes = { inventory: { kind: 'variants', variants: rows }, expectedRevision: shirt.product.stockRevision };
+  await assert.rejects(edit('seller-b', shirt.product.id, changes), { status: 400, code: 'INVALID_VARIANT_PHOTOS' });
+  rows[2].photoIds = [black];
+  await assert.rejects(edit('seller-b', shirt.product.id, changes), { status: 400, code: 'INVALID_VARIANT_PHOTOS' });
+  const { product } = await edit('seller-b', shirt.product.id, {
+    ...changes, variantPhotoUploads: [{ id: black, dataUrl: fixturePhoto }],
+  });
+  assert.deepEqual(product.inventory.variants[0].photoIds, [original]);
+  assert.deepEqual(product.inventory.variants[2].photoIds, [black]);
+
+  const different = await add('seller-b', { name: 'Second listing' });
+  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', different.product.id, original, false), { status: 404 });
+  const order = await service.placeOrder({ user, key: randomUUID(), input: checkout({
+    sellerId: 'seller-b', expectedTotalPaise: 32000,
+    items: [{ productId: product.id, quantity: 1, selectedSize: 'S', selectedColor: 'Black' }],
+  }) });
+  assert.match(order.order.items[0].image, new RegExp('/variant-photos/' + black + '$'));
+  const replacement = randomUUID();
+  const current = (await merchantWorkspace.readProducts('seller-b')).find((row) => row.id === product.id);
+  await edit('seller-b', product.id, { expectedRevision: current.stockRevision,
+    inventory: { kind: 'variants', variants: current.inventory.variants.map((row) =>
+      row.id === 's-black' ? { ...row, photoIds: [replacement] } : row) },
+    variantPhotoUploads: [{ id: replacement, dataUrl: fixturePhoto }],
+  });
+  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', product.id, black, false), { status: 404 });
+  assert.equal((await merchantWorkspace.getVariantPhoto('seller-b', product.id, replacement)).type, 'image/png');
 });

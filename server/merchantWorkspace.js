@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { editStock, publicStock, withStockSummary } from './stock.js';
+import { createVariantPhotos, variantPhotoUrl, withVariantPhotoUrls } from './variantPhotos.js';
 
 export const PRIMARY_WORKSPACE = 'rupesh-vastralaya';
 export const isWorkspaceId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -18,6 +19,7 @@ const isObject = (value) => value && typeof value === 'object' && !Array.isArray
 export function createMerchantWorkspace({ firestore, HttpError, starterProducts, requireActive = async () => {} }) {
   const inventory = firestore.collection('merchant_inventory');
   const settings = firestore.collection('merchant_settings');
+  const photos = createVariantPhotos(firestore, HttpError);
   const readProducts = async (workspace) => {
     const result = await inventory.where('workspace_id', '==', workspace).get();
     const products = new Map();
@@ -42,9 +44,11 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     const [products, settingsDoc] = await Promise.all([readProducts(workspace), settings.doc(workspace).get()]);
     const sellerName = settingsDoc.data()?.storeName?.trim() || fallbackName;
     return products.filter((product) => isPublished(workspace, product)).map((product) => publicStock({
-      ...product, sourceId: product.id, sellerId: workspace, sellerName,
+      ...withVariantPhotoUrls({
+        ...product, images: (product.images ?? []).map((image, index) => publicImage(workspace, product, image, index)),
+      }, workspace, { publicView: true }),
+      sourceId: product.id, sellerId: workspace, sellerName,
       deliveryPincodes: settingsDoc.data()?.deliveryPincodes ?? [],
-      images: (product.images ?? []).map((image, index) => publicImage(workspace, product, image, index)),
       id: workspace === PRIMARY_WORKSPACE ? product.id : workspace + '.' + product.id,
       ...(workspace === PRIMARY_WORKSPACE ? {} : { isTrending: false, isDealOfTheDay: false, isStudioEnhanced: false }),
     }));
@@ -85,7 +89,8 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     const category = input.category ?? current.category;
     const price = input.price ?? current.price;
     const originalPrice = input.originalPrice ?? current.originalPrice ?? price;
-    const stockCount = input.stockCount ?? current.stockCount;
+    const inventoryKind = input.inventory?.kind ?? current.inventory?.kind;
+    const stockCount = inventoryKind ? 0 : (input.stockCount ?? current.stockCount);
     if (!product.name || !categories.has(category) || !Number.isFinite(price) || price < 0 || price > 1000000 ||
         !Number.isFinite(originalPrice) || originalPrice < 0 || originalPrice > 1000000 ||
         !Number.isSafeInteger(stockCount) || stockCount < 0 || stockCount > 1000000) {
@@ -94,19 +99,24 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     Object.assign(product, { category, price, originalPrice, stockCount, inStock: stockCount > 0,
       discountPercent: originalPrice > price ? Math.round((originalPrice - price) * 100 / originalPrice) : 0 });
     for (const [field, count, length] of [['sizes', 30, 60], ['features', 20, 240], ['tags', 20, 60]]) {
+      if (field === 'sizes' && inventoryKind) continue;
       const values = input[field] ?? current[field] ?? [];
       if (!Array.isArray(values) || values.length > count || values.some((item) => typeof item !== 'string' || item.length > length)) {
         throw new HttpError(400, 'Invalid product ' + field + '.');
       }
       product[field] = values.map((item) => item.trim()).filter(Boolean);
     }
-    const colors = input.colors ?? current.colors ?? [];
-    if (!Array.isArray(colors) || colors.length > 20 || colors.some((color) =>
-      !isObject(color) || typeof color.name !== 'string' || color.name.length > 60 || !/^#[a-f\d]{6}$/i.test(color.hex))) {
-      throw new HttpError(400, 'Invalid product colors.');
+    if (!inventoryKind) {
+      const colors = input.colors ?? current.colors ?? [];
+      if (!Array.isArray(colors) || colors.length > 20 || colors.some((color) =>
+        !isObject(color) || typeof color.name !== 'string' || color.name.length > 60 || !/^#[a-f\d]{6}$/i.test(color.hex))) {
+        throw new HttpError(400, 'Invalid product colors.');
+      }
+      product.colors = colors.map(({ name, hex }) => ({ name: name.trim(), hex }));
     }
-    product.colors = colors.map(({ name, hex }) => ({ name: name.trim(), hex }));
-    const images = input.images ?? current.images ?? [];
+    const hasSavedVariantPhotos = current.inventory?.kind === 'variants' &&
+      current.inventory.variants.some((row) => row.photoIds?.length);
+    const images = hasSavedVariantPhotos ? (current.images ?? []) : (input.images ?? current.images ?? []);
     if (!Array.isArray(images) || images.length > 6 || images.some((image) =>
       typeof image !== 'string' || !(/^(?:https:\/\/[^\s]+|\/[^/\s][^\s]*)$/i.test(image) ||
         /^data:image\/(?:jpeg|png|webp);base64,[a-z\d+/]+=*$/i.test(image))) ||
@@ -138,7 +148,16 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     app.get('/api/merchant/workspace', ...admin, protection(async (req, res) => {
       const workspace = req.auth.workspace;
       const [products, store] = await Promise.all([readProducts(workspace), settings.doc(workspace).get()]);
-      res.json({ workspace, products, settings: store.data() ?? {}, inventoryVersion: 1 });
+      res.json({ workspace, products: products.map((product) => withVariantPhotoUrls(product, workspace)),
+        settings: store.data() ?? {}, inventoryVersion: 1 });
+    }));
+    app.get('/api/merchant/products/:id/variant-photos/:photoId', (req, _res, next) => {
+      // Same-origin image requests cannot attach the web portal header.
+      req.headers['x-rupesh-portal'] = 'merchant';
+      next();
+    }, ...admin, protection(async (req, res) => {
+      const image = await getVariantPhoto(req.auth.workspace, req.params.id, req.params.photoId, false);
+      res.type(image.type).send(image.bytes);
     }));
     app.post('/api/merchant/products', ...admin, productBody, protection(async (req, res) => {
       const workspace = req.auth.workspace;
@@ -147,12 +166,14 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
         product.publication = 'published';
         product.publishedAt = new Date().toISOString();
       }
+      const media = photos.prepare(req.body, {}, product);
       await firestore.runTransaction(async (transaction) => {
         const guard = await requireActive(workspace, transaction);
         await guard?.();
+        await media.write(transaction, workspace);
         await transaction.set(inventory.doc(productKey(workspace, product.id)), storedProduct(workspace, product));
       });
-      res.status(201).json({ product });
+      res.status(201).json({ product: withVariantPhotoUrls(product, workspace) });
     }));
     app.patch('/api/merchant/products/:id', ...admin, productBody, protection(async (req, res) => {
       const workspace = req.auth.workspace;
@@ -174,11 +195,15 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
           throw new HttpError(409, 'Inventory changed. Reload the product before saving.');
         }
         const updated = productFields(changes, current.id, current);
+        const media = photos.prepare(changes, current, updated, {
+          wasPublished: isPublished(workspace, current), willPublish: isPublished(workspace, updated),
+        });
         await guard?.();
+        await media.write(transaction, workspace);
         await transaction.set(ref, storedProduct(workspace, updated));
         return updated;
       });
-      res.json({ product });
+      res.json({ product: withVariantPhotoUrls(product, workspace) });
     }));
     app.delete('/api/merchant/products/:id', ...admin, protection(async (req, res) => {
       const workspace = req.auth.workspace;
@@ -229,5 +254,19 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     return { type: match[1], bytes: Buffer.from(match[2], 'base64') };
   }
 
-  return { readProducts, publicProducts, publicPhoto, loadProduct, writeStock, mount, settings };
+  async function getVariantPhoto(workspace, productId, photoId, publicOnly = true) {
+    const { product } = await loadProduct(workspace, productId, { get: (ref) => ref.get() });
+    if (publicOnly && !isPublished(workspace, product)) throw new HttpError(404, 'Photo not found.');
+    return photos.read(workspace, product, photoId);
+  }
+
+  function orderImage(workspace, product, stockRowId) {
+    if (stockRowId && product.inventory?.kind === 'variants') {
+      const selected = product.inventory.variants.find((row) => row.id === stockRowId);
+      if (selected?.photoIds?.length) return variantPhotoUrl(workspace, product.id, selected.photoIds[0]);
+    }
+    return product.images?.[0] ? publicImage(workspace, product, product.images[0], 0) : '';
+  }
+
+  return { readProducts, publicProducts, publicPhoto, getVariantPhoto, orderImage, loadProduct, writeStock, mount, settings };
 }

@@ -508,17 +508,19 @@ export function createApp({
       merchantWorkspace.publicProducts(seller.id, seller.id === PRIMARY_WORKSPACE ? primary.name : 'Marketplace seller')))).flat();
     res.set('Cache-Control', 'no-store').json({ products });
   });
-  app.get('/api/catalog/:seller/:product/photos/:index', async (req, res) => {
+  app.get(['/api/catalog/:seller/:product/photos/:index', '/api/catalog/:seller/:product/variant-photos/:photoId'], async (req, res) => {
     const workspace = req.params.seller;
     if (!isWorkspaceId(workspace) || (workspace !== PRIMARY_WORKSPACE && !marketplaceEnabled)) {
       throw new HttpError(404, 'Photo not found.');
     }
     await merchantOnboarding.requireActive(workspace, { get: (ref) => ref.get() });
-    const image = await merchantWorkspace.publicPhoto(workspace, req.params.product, Number(req.params.index));
+    const image = req.params.photoId
+      ? await merchantWorkspace.getVariantPhoto(workspace, req.params.product, req.params.photoId)
+      : await merchantWorkspace.publicPhoto(workspace, req.params.product, Number(req.params.index));
     res.type(image.type).send(image.bytes);
   });
   const requireMerchantAuth = nativeMerchant.forMerchantRoute(requireAuth);
-  merchantWorkspace.mount(app, { productBody: jsonBody(768 * 1024), requireAuth: requireMerchantAuth, requireAdmin });
+  merchantWorkspace.mount(app, { productBody: jsonBody(6 * 1024 * 1024), requireAuth: requireMerchantAuth, requireAdmin });
   merchantOnboarding.mount(app, { requireAuth: requireMerchantAuth, requirePlatformAdmin });
 
   app.get('/api/native/session', async (req, res) => {

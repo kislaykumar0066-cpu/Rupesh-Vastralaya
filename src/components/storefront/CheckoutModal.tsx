@@ -1,4 +1,4 @@
-import { cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cartItemPhoto, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
@@ -429,9 +429,10 @@ export const CheckoutModal: React.FC = () => {
 
               {/* Items scroll list */}
               <div className="max-h-52 overflow-y-auto divide-y divide-slate-100 my-2">
-                {cart.map((item) => (
-                  <div key={item.id} className="py-2 flex items-center gap-2.5">
-                    <img src={item.product.images[0]} alt={item.product.name} className="w-10 h-12 object-cover rounded shadow-xs" />
+                {cart.map((item) => {
+                  const photo = cartItemPhoto(item);
+                  return <div key={item.id} className="py-2 flex items-center gap-2.5">
+                    {photo && <img src={photo} alt="" className="w-10 h-12 object-cover rounded shadow-xs" />}
                     <div className="flex-1 min-w-0 text-xs">
                       <p className="font-bold text-slate-800 truncate">{item.product.name}</p>
                       <p className="text-[10px] text-slate-500">{item.cutLengthCm === undefined ? item.quantity + ' ×' : cutMetres(item.cutLengthCm)} {selectionLabel(item.selectedSize, item.selectedColor)}</p>
@@ -439,8 +440,8 @@ export const CheckoutModal: React.FC = () => {
                     <span className="text-xs font-black text-slate-900">
                       ₹{(cartLinePaise(item) / 100).toLocaleString('en-IN')}
                     </span>
-                  </div>
-                ))}
+                  </div>;
+                })}
               </div>
 
               {/* Coupon Box */}

@@ -122,7 +122,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         const { product } = reservations.get(item.productId);
         const allocation = reserveLine(product, item, conflict);
         subtotalPaise += allocation.lineTotalPaise;
-        const image = product.images?.[0];
+        const image = merchantWorkspace.orderImage(workspace, product, allocation.stockRowId);
         return { ...item, ...allocation, productName: product.name,
           price: allocation.lineTotalPaise / (item.quantity * 100), image: image?.length <= 1000 ? image : '' };
       });
