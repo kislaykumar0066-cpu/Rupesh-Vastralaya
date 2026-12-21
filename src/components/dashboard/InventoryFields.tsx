@@ -1,17 +1,18 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Camera, X } from 'lucide-react';
-import type { Inventory, VariantPhotoUpload, VariantStock } from '../../types';
+import type { Inventory, Product, VariantPhotoUpload, VariantStock } from '../../types';
+import { colorKey, inventoryColor, MerchantColorPicker } from './MerchantColorPicker';
 import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/variantPhotoEditor';
 
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm read-only:bg-slate-100';
-const colorKey = (color: string) => color.trim().toLowerCase();
 const newVariant = (): VariantStock => ({ id: crypto.randomUUID(), size: '', color: '', available: 0 });
 
 type Props = {
   value?: Inventory;
   onChange: Dispatch<SetStateAction<Inventory | undefined>>;
   lockType?: boolean;
-  lockedVariantIds?: ReadonlySet<string>;
+  lockedRowIds?: ReadonlySet<string>;
+  savedColors?: Product['colors'];
   photoUrls: Readonly<Record<string, string>>;
   onUploads: Dispatch<SetStateAction<Record<string, string>>>;
   onPreparing: (preparing: boolean) => void;
@@ -39,12 +40,16 @@ export function VariantStockSummary({ variants }: { variants: VariantStock[] }) 
   );
 }
 
-export function InventoryFields({ value, onChange, lockType = false, lockedVariantIds,
+export function InventoryFields({ value, onChange, lockType = false, lockedRowIds, savedColors = [],
   photoUrls, onUploads, onPreparing, disabled = false }: Props) {
   const [preparingRow, setPreparingRow] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<{ id: string; message: string } | null>(null);
   const updateVariant = (id: string, update: (row: VariantStock) => VariantStock) => onChange((current) =>
     current?.kind === 'variants' ? { ...current, variants: current.variants.map((row) => row.id === id ? update(row) : row) } : current);
+
+  const rows = value?.kind === 'variants' ? value.variants : value?.rolls ?? [];
+  const colorOptions = [...new Set(rows.map((row) => row.color).filter(Boolean))]
+    .map((name) => inventoryColor(name, savedColors));
 
   async function addPhotos(row: VariantStock, files: File[]) {
     if (!files.length || preparingRow) return;
@@ -86,23 +91,24 @@ export function InventoryFields({ value, onChange, lockType = false, lockedVaria
         <p className="text-slate-600">Set each variant’s size, colour, stock and photos here. Sizes in the same colour can share photos.</p>
         {value.variants.map((row, index) => {
           const option = optionLabel(row, 'variant ' + (index + 1));
-          const saved = lockedVariantIds?.has(row.id);
+          const saved = lockedRowIds?.has(row.id);
           const sameColour = value.variants.filter((other) =>
             other.id !== row.id && colorKey(other.color) === colorKey(row.color) && other.photoIds?.length);
           return (
             <div key={row.id} role="group" aria-label={'Variant ' + (index + 1)} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <label>Size<input className={input} maxLength={60} readOnly={saved} value={row.size}
                   onChange={(event) => { const size = event.target.value; updateVariant(row.id, (v) => ({ ...v, size })); }} /></label>
-                <label>Colour<input className={input} maxLength={60} readOnly={saved} value={row.color} onChange={(event) => {
-                  const color = event.target.value;
-                  updateVariant(row.id, (v) => ({
-                    ...v, color, ...(colorKey(color) === colorKey(v.color) ? {} : { photoIds: [] }),
-                  }));
-                }} /></label>
                 <label>Available<input type="number" min="0" max="100000" step="1" required className={input} value={row.available}
                   onChange={(event) => { const available = Number(event.target.value); updateVariant(row.id, (v) => ({ ...v, available })); }} /></label>
               </div>
+              <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
+                savedOptions={colorOptions} readOnly={saved} onChange={([selected]) => {
+                  const color = selected?.name ?? '';
+                  updateVariant(row.id, (v) => ({
+                    ...v, color, ...(colorKey(color) === colorKey(v.color) ? {} : { photoIds: [] }),
+                  }));
+                }} />
               {Boolean(row.photoIds?.length) && <ul aria-label={'Photos for ' + option} className="flex flex-wrap gap-2">
                 {row.photoIds!.map((id, photoIndex) => (
                   <li key={id} className="relative w-16">
@@ -163,10 +169,17 @@ export function InventoryFields({ value, onChange, lockType = false, lockedVaria
             onChange={(event) => onChange({ ...value, stepCm: Number(event.target.value) })} /></label>
         </div>
         <p className="text-slate-600">Set the price per metre. Record each continuous roll or remnant separately.</p>
-        {(value.rolls ?? []).map((row, i) => <div key={row.id} className="grid grid-cols-3 gap-2">
-          <label>Roll label<input required className={input} value={row.label} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, label: e.target.value } : v) })} /></label>
-          <label>Colour<input className={input} value={row.color} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, color: e.target.value } : v) })} /></label>
-          <label>Available (cm)<input type="number" min="0" step="1" required className={input} value={row.availableCm} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, availableCm: Number(e.target.value) } : v) })} /></label>
+        {(value.rolls ?? []).map((row, i) => <div key={row.id} role="group" aria-label={'Roll ' + (i + 1)}
+          className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+          <div className="grid grid-cols-2 gap-2">
+            <label>Roll label<input required className={input} value={row.label} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, label: e.target.value } : v) })} /></label>
+            <label>Available (cm)<input type="number" min="0" step="1" required className={input} value={row.availableCm} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, availableCm: Number(e.target.value) } : v) })} /></label>
+          </div>
+          <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
+            savedOptions={colorOptions} readOnly={lockedRowIds?.has(row.id)}
+            onChange={([selected]) => onChange((current) => current?.kind === 'fabric'
+              ? { ...current, rolls: current.rolls?.map((roll) => roll.id === row.id ? { ...roll, color: selected?.name ?? '' } : roll) }
+              : current)} />
         </div>)}
         <button type="button" className="text-sm font-bold text-brand-700" onClick={() => onChange({ ...value,
           rolls: [...(value.rolls ?? []), { id: crypto.randomUUID(), label: '', color: '', availableCm: 0 }],

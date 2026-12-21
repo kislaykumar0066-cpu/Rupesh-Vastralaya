@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { InventoryFields, VariantStockSummary } from './InventoryFields';
+import { MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
@@ -376,7 +377,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const [editingTyped, setEditingTyped] = useState(false);
   const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
   const savedProduct = editingProduct ? products.find((product) => product.id === editingProduct.id) : undefined;
-  const lockedVariantIds = new Set(savedProduct?.inventory?.kind === 'variants' ? savedProduct.inventory.variants.map((row) => row.id) : []);
+  const savedInventory = savedProduct?.inventory;
+  const savedRows = savedInventory?.kind === 'variants' ? savedInventory.variants : savedInventory?.rolls ?? [];
+  const lockedRowIds = new Set(savedRows.map((row) => row.id));
 
   // Add Product Image Upload & AI Studio Enhancement State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -401,8 +404,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     occasion: 'Wedding & Festive',
     careInstructions: 'Dry Clean Only',
     description: '',
-    colorName: 'Royal Blue',
-    colorHex: '#1e3a8a',
+    colors: [] as Product['colors'],
   });
 
   // Calculate high-level metrics
@@ -513,8 +515,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       occasion: 'Wedding & Festive',
       careInstructions: 'Dry Clean Only',
       description: '',
-      colorName: 'Royal Blue',
-      colorHex: '#1e3a8a',
+      colors: [],
     });
     setNewInventory(undefined);
     setNewPublication('published');
@@ -561,7 +562,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       ...(!newInventory && {
         stockCount: Number(newProductForm.stockCount),
         sizes: sizesArray.length ? sizesArray : ['Free Size'],
-        colors: newProductForm.colorName.trim() ? [{ name: newProductForm.colorName, hex: newProductForm.colorHex }] : [],
+        colors: newProductForm.colors,
       }),
       inventory: newInventory,
       variantPhotoUploads: photoUploads,
@@ -608,6 +609,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       variantPhotoUploads: photoUploads,
       publication: editingProduct.publication,
       expectedRevision: editingProduct.stockRevision ?? 0,
+      ...(!editingProduct.inventory && { colors: editingProduct.colors }),
       ...(!editingProduct.inventory && editingProduct.stockCount !== editingProduct.expectedStockCount && {
         stockCount: editingProduct.stockCount,
         expectedStockCount: editingProduct.expectedStockCount,
@@ -2050,6 +2052,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             <form onSubmit={handleAddProductSubmit} className="space-y-4 text-xs">
               <InventoryFields value={newInventory} onChange={setNewInventory} photoUrls={newVariantUploads}
                 onUploads={setNewVariantUploads} onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
+              {!newInventory && <MerchantColorPicker multiple colors={newProductForm.colors} disabled={isSavingProduct}
+                onChange={(colors) => setNewProductForm((current) => ({ ...current, colors }))} />}
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={newPublication} onChange={(e) => setNewPublication(e.target.value as 'draft' | 'published')}>
                   <option value="published">Save and publish to Explorer</option><option value="draft">Save private draft</option>
@@ -2365,12 +2369,16 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
-              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedVariantIds={lockedVariantIds}
+              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedRowIds={lockedRowIds}
+                savedColors={editingProduct.colors}
                 onChange={(update) => setEditingProduct((current) => current ? {
                   ...current, inventory: typeof update === 'function' ? update(current.inventory) : update,
                 } : current)}
                 photoUrls={{ ...editingProduct.variantPhotoUrls, ...editVariantUploads }} onUploads={setEditVariantUploads}
                 onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
+              {!editingProduct.inventory && <MerchantColorPicker multiple colors={editingProduct.colors}
+                savedOptions={savedProduct?.colors} disabled={isSavingProduct}
+                onChange={(colors) => setEditingProduct((current) => current ? { ...current, colors } : current)} />}
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={editingProduct.publication || 'draft'}
                   onChange={(e) => setEditingProduct({ ...editingProduct, publication: e.target.value as 'draft' | 'published' })}>

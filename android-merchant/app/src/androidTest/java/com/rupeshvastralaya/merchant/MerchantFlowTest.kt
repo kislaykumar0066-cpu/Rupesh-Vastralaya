@@ -40,10 +40,22 @@ class MerchantFlowTest {
         compose.onNodeWithContentDescription("Increase stock for Cotton Kurta").performClick()
         compose.runOnIdle { assertEquals(5, gateway.product.stock) }
         compose.onNodeWithContentDescription("Edit Cotton Kurta").performClick()
+        val form = compose.onNode(hasScrollAction())
+        form.performScrollToNode(hasText("Publish in Explorer"))
+        form.performTouchInput { swipeUp(startY = height * .75f, endY = height * .57f, durationMillis = 500) }
+        compose.onNode(hasText("Choose colours", substring = false) and hasClickAction()).assertIsDisplayed().performClick()
+        compose.onNode(isDialog()).assertExists()
+        compose.onNodeWithText("Maroon").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Maroon").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Product name"))
         compose.onNodeWithText("Product name").performTextReplacement("Cotton Kurta Updated")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Save product"))
         compose.onNodeWithText("Save product").performClick()
-        compose.runOnIdle { assertEquals("Cotton Kurta Updated", gateway.product.name) }
+        compose.runOnIdle {
+            assertEquals("Cotton Kurta Updated", gateway.product.name)
+            assertEquals(listOf(ProductColor("Maroon", "#800000")), gateway.product.colors)
+        }
         compose.onNodeWithText("Orders", useUnmergedTree = true).performClick()
         compose.onNodeWithText("RV-1001", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Update order status").performClick()

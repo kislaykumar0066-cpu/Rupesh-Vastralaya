@@ -1,4 +1,7 @@
 import { variantPhotoIds } from './variantPhotos.js';
+import palette from './catalog-data/product-colors.json' with { type: 'json' };
+
+const paletteHex = new Map(palette.map(({ name, hex }) => [name.toLowerCase(), hex]));
 
 const own = (obj, key) => Object.hasOwn(obj, key);
 const keyPattern = /^[a-zA-Z0-9_-]{1,60}$/;
@@ -13,15 +16,14 @@ export function withStockSummary(product) {
     : stock.rolls.reduce((total, roll) => total + roll.availableCm, 0);
   const inStock = stock.kind === 'variants' ? stockCount > 0
     : stock.rolls.some((roll) => roll.availableCm >= stock.minCutCm);
-  if (stock.kind === 'variants') {
-    const colors = [...new Set(stock.variants.map((variant) => variant.color).filter(Boolean))].map((name) =>
-      (product.colors ?? []).find((color) => color.name === name) ?? { name, hex: '#46608c' });
-    const sizes = [...new Set(stock.variants.map((variant) => variant.size).filter(Boolean))];
-    return { ...product, stockCount, inStock, sizes, colors };
-  }
-  const colors = [...new Set(stock.rolls.map((roll) => roll.color).filter(Boolean))].map((name) =>
-    (product.colors ?? []).find((color) => color.name === name) ?? { name, hex: '#46608c' });
-  return { ...product, stockCount, inStock, sizes: [], colors };
+  const rows = stock.kind === 'variants' ? stock.variants : stock.rolls;
+  const colors = [...new Set(rows.map((row) => row.color).filter(Boolean))].map((name) => ({
+    name,
+    hex: paletteHex.get(name.trim().toLowerCase()) ??
+      product.colors?.find((color) => color.name === name)?.hex ?? '#46608c',
+  }));
+  const sizes = stock.kind === 'variants' ? [...new Set(stock.variants.map((variant) => variant.size).filter(Boolean))] : [];
+  return { ...product, stockCount, inStock, sizes, colors };
 }
 
 export function editStock(input, current, product, fail) {

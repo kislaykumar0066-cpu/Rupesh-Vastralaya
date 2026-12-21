@@ -13,6 +13,7 @@ val merchantIcon = tasks.register<Copy>("prepareMerchantIcon") {
 
 android {
     sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/merchantIcon"))
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../server/catalog-data"))
     namespace = "com.rupeshvastralaya.merchant"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
@@ -21,8 +22,8 @@ android {
         applicationId = "in.rupeshvastralaya.merchant"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

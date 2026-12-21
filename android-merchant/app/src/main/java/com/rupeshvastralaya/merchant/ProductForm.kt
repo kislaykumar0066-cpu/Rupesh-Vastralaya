@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+
+private val productColorsSaver = listSaver<List<ProductColor>, String>(
+    save = { values -> values.flatMap { listOf(it.name, it.hex) } },
+    restore = { values -> values.chunked(2).map { ProductColor(it[0], it[1]) } },
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,7 +52,10 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
     val startingStock = rememberSaveable(product.id) { product.stock }
     var stock by rememberSaveable(product.id) { mutableStateOf(startingStock.toString()) }
     var sizes by rememberSaveable(product.id) { mutableStateOf(product.sizes.joinToString(", ")) }
-    var colors by rememberSaveable(product.id) { mutableStateOf(product.colors.joinToString(", ") { it.name + ":" + it.hex }) }
+    var colors by rememberSaveable(product.id, stateSaver = productColorsSaver) { mutableStateOf(product.colors) }
+    val context = LocalContext.current
+    val palette = remember(context.assets) { loadProductPalette(context.assets) }
+    val lockedRows = remember(product.inventory) { product.inventory?.rows.orEmpty().map { it.id }.toSet() }
     var images by remember(product.id) { mutableStateOf(product.images) }
     var imageLoading by remember { mutableStateOf(false) }
     var trending by rememberSaveable(product.id) { mutableStateOf(product.trending) }
@@ -54,7 +63,7 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
     var deal by rememberSaveable(product.id) { mutableStateOf(product.deal) }
     var confirmArchive by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    val resolver = LocalContext.current.contentResolver
+    val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null || images.size >= 6) return@rememberLauncherForActivityResult
@@ -90,14 +99,6 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
             error = "Enter up to 30 sizes using 60 characters or fewer per size."
             return
         }
-        val colorItems = colors.split(",").map(String::trim).filter(String::isNotBlank).map { it.split(":", limit = 2) }
-        val hex = Regex("#[0-9A-Fa-f]{6}")
-        if (colorItems.size > 20 || colorItems.any {
-                it.size != 2 || it[0].isBlank() || it[0].trim().length > 60 || !hex.matches(it[1].trim())
-            }) {
-            error = "Enter colors as name and hex code, such as Indigo:#312B68."
-            return
-        }
         val inventory = when (inventoryKind) {
             "piece" -> null
             "fabric" -> {
@@ -123,7 +124,7 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
             name = name.trim(), category = category, subcategory = subcategory.trim(), description = description.trim(),
             fabric = fabric.trim(), occasion = occasion.trim(), careInstructions = care.trim(), price = priceValue,
             originalPrice = originalValue, stock = stockCount, sizes = variants,
-            colors = colorItems.map { ProductColor(it[0].trim(), it[1].trim()) }, images = images,
+            colors = colors, images = images,
             trending = trending, newArrival = newArrival, deal = deal, inventory = inventory,
             publication = if (published) "published" else "draft"
         ), startingStock.takeIf { product.id.isNotBlank() })
@@ -161,20 +162,29 @@ internal fun ProductForm(product: Product, busy: Boolean, save: (Product, Int?) 
                 if (inventoryKind == "piece") {
                     MerchantField("Units in stock", stock, keyboard = KeyboardType.Number) { stock = it.take(7) }
                     MerchantField("Sizes separated by commas", sizes) { sizes = it.take(1800) }
-                    MerchantField("Colors as Name:#RRGGBB", colors, lines = 2) { colors = it.take(1400) }
+                    Text("Colours", style = MaterialTheme.typography.titleSmall)
+                    ProductColorPicker(colors, palette, onChange = { colors = it }, savedOptions = product.colors,
+                        multiple = true, enabled = !busy)
                 } else {
                     val measured = inventoryKind == "fabric"
                     if (measured) {
                         MerchantField("Minimum cut (cm)", minCut, keyboard = KeyboardType.Number) { minCut = it.filter(Char::isDigit).take(6) }
                         MerchantField("Sale increment (cm)", increment, keyboard = KeyboardType.Number) { increment = it.filter(Char::isDigit).take(6) }
                     }
+                    val colorOptions = inventoryRows.map(StockRow::color).filter(String::isNotBlank).distinct()
+                        .map { inventoryColor(it, palette, product.colors) }
                     inventoryRows.forEachIndexed { index, row ->
                         fun edit(next: StockRow) { inventoryRows = inventoryRows.mapIndexed { at, current -> if (at == index) next else current } }
                         key(row.id) {
                             Text((if (measured) "Roll " else "Variant ") + (index + 1), fontWeight = FontWeight.SemiBold)
                             if (measured) MerchantField("Roll label", row.label) { edit(row.copy(label = it.take(60))) }
                             else MerchantField("Size", row.size) { edit(row.copy(size = it.take(60))) }
-                            MerchantField("Colour", row.color) { edit(row.copy(color = it.take(60))) }
+                            Text("Colour", style = MaterialTheme.typography.titleSmall)
+                            val selected = row.color.takeIf(String::isNotBlank)
+                                ?.let { inventoryColor(it, palette, product.colors) }
+                            ProductColorPicker(listOfNotNull(selected), palette,
+                                onChange = { edit(row.copy(color = it.firstOrNull()?.name.orEmpty())) },
+                                savedOptions = colorOptions, readOnly = row.id in lockedRows, enabled = !busy)
                             MerchantField(if (measured) "Available length (cm)" else "Available units", row.available.toString(),
                                 keyboard = KeyboardType.Number) { edit(row.copy(available = it.filter(Char::isDigit).take(6).toIntOrNull() ?: 0)) }
                         }

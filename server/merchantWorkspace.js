@@ -31,7 +31,8 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       if (row.archived) products.delete(row.product_id);
       else products.set(row.product_id, row.product);
     }
-    return [...products.values()].map((product) => ({ ...product,
+    return [...products.values()].map((product) => ({
+      ...(product.inventory ? withStockSummary(product) : product),
       publication: isPublished(workspace, product) ? 'published' : 'draft',
     }));
   };

@@ -285,6 +285,7 @@ test('cancellation releases the reserved continuous length once before cutting',
   await Promise.all([service.updateStatus(order.id, 'Cancelled', 'seller-a'), service.updateStatus(order.id, 'Cancelled', 'seller-a')]);
   const [product] = await merchantWorkspace.readProducts('seller-a');
   assert.deepEqual(product.inventory.rolls.map((roll) => roll.availableCm), [200, 150]);
+  assert.deepEqual(product.colors, [{ name: 'Blue', hex: '#2563eb' }]);
 });
 
 
@@ -312,6 +313,7 @@ test('published variants each require an assigned photo. Draft photos stay priva
     inventory, expectedRevision: product.stockRevision, publication: 'published', variantPhotoUploads: [{ id: red, dataUrl: fixturePhoto }],
   });
   const listing = (await merchantWorkspace.publicProducts('seller-a', 'Fallback')).find((row) => row.sourceId === live.id);
+  assert.deepEqual(listing.colors, [{ name: 'Blue', hex: '#2563eb' }, { name: 'Red', hex: '#c91b26' }]);
   assert.equal(listing.images[0], listing.variantPhotoUrls[blue]);
   assert.deepEqual(listing.inventory.variants.slice(0, 2).map((row) => row.photoIds[0]), [blue, blue]);
   assert.notEqual(listing.variantPhotoUrls[blue], listing.variantPhotoUrls[red]);
