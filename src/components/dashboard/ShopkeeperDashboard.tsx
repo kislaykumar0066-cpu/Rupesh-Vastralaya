@@ -395,8 +395,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     name: '',
     category: 'Ladies Wear' as ProductCategory,
     subcategory: 'Sarees',
-    price: 1999,
-    originalPrice: 3999,
+    price: '',
+    originalPrice: '',
     discountPercent: '',
     stockCount: 0,
     sizes: '',
@@ -506,8 +506,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       name: '',
       category: 'Ladies Wear',
       subcategory: 'Sarees',
-      price: 1999,
-      originalPrice: 3999,
+      price: '',
+      originalPrice: '',
       discountPercent: '',
       stockCount: 0,
       sizes: '',
@@ -537,9 +537,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       const form = { ...current, ...update };
       const discount = Number(form.discountPercent);
       if (form.discountPercent !== '' && discount >= 0 && discount <= 100) {
-        const originalPaise = Math.round(form.originalPrice * 100);
+        const originalPaise = Math.round(Number(form.originalPrice) * 100);
         const discountBasisPoints = Math.round(discount * 100);
-        form.price = Math.round(originalPaise * (10_000 - discountBasisPoints) / 10_000) / 100;
+        const discountedRupees = originalPaise * (10_000 - discountBasisPoints) / 1_000_000;
+        form.price = form.originalPrice === '' ? '' : String(Math.round(discountedRupees));
       }
       return form;
     });
@@ -549,6 +550,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingProduct || preparingVariantPhotos) return;
+    const price = Number(newProductForm.price);
+    const originalPrice = Number(newProductForm.originalPrice);
+    if (newProductForm.price === '' || !Number.isSafeInteger(price) || price < 0) {
+      showToast('Enter a selling price in whole rupees.', 'warning');
+      return;
+    }
     const photoUploads = variantUploads(newInventory, newVariantUploads);
     const photoProblem = variantPhotoError(newInventory, newPublication, photoUploads);
     setVariantFormError(photoProblem);
@@ -559,15 +566,15 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     }
 
     const sizesArray = newProductForm.sizes.split(',').map((s) => s.trim()).filter(Boolean);
-    const discount = Math.round(((newProductForm.originalPrice - newProductForm.price) / newProductForm.originalPrice) * 100);
+    const discount = originalPrice > 0 ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
 
     setIsSavingProduct(true);
     const saved = await addProduct({
       name: newProductForm.name,
       category: newProductForm.category,
       subcategory: newProductForm.subcategory,
-      price: Number(newProductForm.price),
-      originalPrice: Number(newProductForm.originalPrice),
+      price,
+      originalPrice,
       discountPercent: discount > 0 ? discount : 0,
       rating: 4.8,
       ratingCount: 1,
@@ -2122,8 +2129,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       min="0"
                       step="0.01"
                       required
+                      inputMode="decimal"
                       value={newProductForm.originalPrice}
-                      onChange={(event) => updateNewProductDiscount({ originalPrice: Number(event.target.value) })}
+                      onChange={(event) => updateNewProductDiscount({ originalPrice: event.target.value.replace(/^0+(?=\d)/, '') })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
                     />
                   </div>
@@ -2149,11 +2157,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       id="new-garment-price"
                       type="number"
                       min="0"
-                      step="0.01"
+                      step="1"
+                      inputMode="numeric"
                       required
                       value={newProductForm.price}
                       onChange={(event) => {
-                        const price = Number(event.target.value);
+                        const price = event.target.value.replace(/^0+(?=\d)/, '');
                         setNewProductForm((current) => ({ ...current, price, discountPercent: '' }));
                       }}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
