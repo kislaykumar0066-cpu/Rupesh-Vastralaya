@@ -4,6 +4,8 @@ import { actionsFor, cutMetres } from '../../lib/marketplace';
 import type { Order, OrderAction } from '../../types';
 import { authApi, type OnboardedMerchant } from '../../lib/auth';
 
+const canActivate = (merchant: OnboardedMerchant) => merchant.status === 'pending' || merchant.status === 'approved';
+
 export function MerchantOnboarding() {
   const [merchants, setMerchants] = useState<OnboardedMerchant[]>([]);
   const [name, setName] = useState('');
@@ -13,7 +15,6 @@ export function MerchantOnboarding() {
   const [updatingMerchant, setUpdatingMerchant] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [signInLinkStatus, setSignInLinkStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [reviewing, setReviewing] = useState<OnboardedMerchant | null>(null);
 
@@ -33,7 +34,7 @@ export function MerchantOnboarding() {
 
   async function addMerchant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || loading) return;
+    if (saving || loading || updatingMerchant) return;
     setSaving(true);
     setMessage('');
     setError('');
@@ -42,7 +43,7 @@ export function MerchantOnboarding() {
       setMerchants((previous) => [...previous.filter((row) => row.id !== merchant.id), merchant].sort((a, b) => a.name.localeCompare(b.name)));
       setName('');
       setEmail('');
-      setMessage(merchant.name + ' is approved. Their status changes to Active after their first Google sign-in.');
+      setMessage(merchant.name + ' is approved. Select Approve & activate in the directory to mark their access active now.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Merchant could not be approved.');
     } finally {
@@ -50,26 +51,20 @@ export function MerchantOnboarding() {
     }
   }
 
-  async function copyMerchantSignInLink() {
-    const url = new URL('/merchant/', window.location.origin).href;
-    try {
-      await navigator.clipboard.writeText(url);
-      setSignInLinkStatus('Sign-in link copied. Share it with the merchant and ask them to choose Merchant and continue with Google.');
-    } catch {
-      setSignInLinkStatus('Copy this sign-in link to share with the merchant. ' + url);
-    }
-  }
-
-  async function toggleMerchantAccess(merchant: OnboardedMerchant) {
-    if (updatingMerchant) return;
+  async function updateMerchantAccess(merchant: OnboardedMerchant) {
+    if (updatingMerchant || saving || loading) return;
+    const activate = canActivate(merchant);
     const suspended = merchant.status !== 'suspended';
     setUpdatingMerchant(merchant.id);
     setError('');
     setMessage('');
     try {
-      const { merchant: updated } = await authApi.setMerchantSuspended(merchant.id, suspended);
+      const { merchant: updated } = activate
+        ? await authApi.activateMerchant(merchant.id)
+        : await authApi.setMerchantSuspended(merchant.id, suspended);
       setMerchants((previous) => previous.map((row) => row.id === updated.id ? updated : row));
-      setMessage(suspended ? updated.name + ' was suspended and signed out of the merchant portal.' : updated.name + ' can sign in again.');
+      setMessage(activate ? updated.name + ' is now active.' :
+        suspended ? updated.name + ' was suspended and signed out of the merchant portal.' : updated.name + ' can sign in again.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Merchant access could not be updated.');
     } finally {
@@ -96,7 +91,7 @@ export function MerchantOnboarding() {
             <input type="email" required maxLength={254} autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-base" />
           </label>
-          <button type="submit" disabled={saving || loading} className="w-full rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
+          <button type="submit" disabled={saving || loading || Boolean(updatingMerchant)} className="w-full rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
             {saving ? 'Approving…' : 'Approve merchant'}
           </button>
           {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
@@ -105,7 +100,7 @@ export function MerchantOnboarding() {
         <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="merchant-list-title">
           <div className="flex items-center justify-between gap-3">
             <h2 id="merchant-list-title" className="font-bold text-slate-900">Merchant directory</h2>
-            <button type="button" disabled={loading || saving} onClick={() => setAttempt((value) => value + 1)}
+            <button type="button" disabled={loading || saving || Boolean(updatingMerchant)} onClick={() => setAttempt((value) => value + 1)}
               className="text-sm font-semibold text-brand-700 disabled:text-slate-500">Refresh</button>
           </div>
           {loading ? <p role="status" className="mt-4 text-sm text-slate-600">Loading merchants…</p> :
@@ -116,36 +111,25 @@ export function MerchantOnboarding() {
                     <div className="min-w-0">
                       <p className="break-words text-sm font-semibold text-slate-900">{merchant.name}</p>
                       <p className="break-all text-sm text-slate-600">{merchant.email}</p>
-                      {merchant.status === 'approved' && (
-                        <p className="mt-1 text-xs text-slate-600">Awaiting first sign-in with Google.</p>
-                      )}
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
                         {merchant.status === 'pending' ? 'Pending' : merchant.status === 'active' ? 'Active' : merchant.status === 'suspended' ? 'Suspended' : 'Approved'}
                       </span>
-                      {merchant.status === 'approved' && (
-                        <button type="button" onClick={() => void copyMerchantSignInLink()}
-                          className="rounded-lg border border-brand-700 px-2 py-1 text-xs font-bold text-brand-700">
-                          Copy sign-in link
-                        </button>
-                      )}
-                      {merchant.status === 'suspended' && <button type="button" className="rounded-lg border border-brand-700 px-2 py-1 text-xs font-bold text-brand-700"
+                      {merchant.status === 'suspended' && merchant.hasWorkspace && <button type="button" className="rounded-lg border border-brand-700 px-2 py-1 text-xs font-bold text-brand-700"
                         onClick={() => setReviewing(merchant)}>Open orders</button>}
-                      {merchant.status === 'pending' ? (
-                        <button type="button" disabled={saving} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold" onClick={() => { setName(merchant.name); setEmail(merchant.email); }}>
-                          Review request
-                        </button>
-                      ) : <button type="button" disabled={Boolean(updatingMerchant)} onClick={() => void toggleMerchantAccess(merchant)}
-                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold disabled:opacity-60">
-                        {merchant.status === 'suspended' ? 'Restore access' : 'Suspend access'}
-                      </button>}
+                      <button type="button" disabled={saving || Boolean(updatingMerchant)} onClick={() => void updateMerchantAccess(merchant)}
+                        className={canActivate(merchant)
+                          ? 'rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60'
+                          : 'rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold disabled:opacity-60'}>
+                        {updatingMerchant === merchant.id ? 'Updating…' :
+                          canActivate(merchant) ? 'Approve & activate' : merchant.status === 'suspended' ? 'Restore access' : 'Suspend access'}
+                      </button>
                     </div>
                   </li>
                 ))}
               </ul>
             )}
-          <p role="status" className="mt-3 break-words text-sm text-slate-700 empty:hidden">{signInLinkStatus}</p>
         </section>
       </div>
     </section>

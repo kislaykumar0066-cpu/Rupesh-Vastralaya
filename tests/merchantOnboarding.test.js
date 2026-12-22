@@ -68,7 +68,7 @@ test('The primary store owner can select Merchant with their verified Google acc
   await assert.rejects(onboarding.authorize('merchant', different.decoded, different.user), { status: 403 });
 });
 
-test('Admin adds a merchant, then the first Google sign-in binds the merchant to their Firebase UID', async (t) => {
+test('Platform Admin activates merchant access before the first verified Google sign-in binds a workspace', async (t) => {
   const onboarding = setup();
   const app = express();
   app.use(express.json());
@@ -109,6 +109,29 @@ test('Admin adds a merchant, then the first Google sign-in binds the merchant to
   assert.equal(approvedMerchant.status, 'approved');
   assert.equal((await add('platform-admin')).status, 409);
 
+  const activate = (id = approvedMerchant.id, role = 'platform-admin') => fetch(base + '/' + id + '/activate', {
+    method: 'POST', headers: { 'fixture-role': role },
+  });
+  assert.equal((await activate(approvedMerchant.id, 'admin')).status, 403);
+  const beforeActivation = await fetch(base, { headers: { 'fixture-role': 'platform-admin' } });
+  assert.equal((await beforeActivation.json()).merchants[0].status, 'approved');
+
+  const activation = await activate();
+  assert.equal(activation.status, 200);
+  const { merchant: activated } = await activation.json();
+  assert.equal(activated.status, 'active');
+  assert.equal(activated.hasWorkspace, false);
+  assert.deepEqual((await (await activate()).json()).merchant, activated);
+  assert.deepEqual(await onboarding.listActive(), []);
+  await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user), { status: 403 });
+
+  const pending = identity('pending@example.test', 'pending-user');
+  const request = await onboarding.requestAccess(pending.decoded, pending.user);
+  const pendingActivation = await activate(request.id);
+  assert.equal(pendingActivation.status, 200);
+  assert.equal((await pendingActivation.json()).merchant.status, 'active');
+  assert.deepEqual(await onboarding.listActive(), []);
+
   const password = identity(merchant.user.email, merchant.user.uid, 'password');
   await assert.rejects(onboarding.authorize('merchant', password.decoded, password.user, true), { status: 403 });
   await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user), { status: 403 });
@@ -127,6 +150,7 @@ test('Admin adds a merchant, then the first Google sign-in binds the merchant to
   });
   assert.equal((await setSuspended(true, 'admin')).status, 403);
   assert.equal((await (await setSuspended(true)).json()).merchant.status, 'suspended');
+  assert.equal((await activate()).status, 409);
   await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user), { status: 403 });
   await assert.rejects(onboarding.authorize('merchant', merchant.decoded, merchant.user, true), { status: 403 });
   assert.equal((await (await setSuspended(false)).json()).merchant.status, 'active');

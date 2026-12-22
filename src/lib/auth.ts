@@ -34,6 +34,7 @@ export interface OnboardedMerchant {
   id: string;
   name: string;
   email: string;
+  hasWorkspace?: boolean;
   status: 'pending' | 'active' | 'approved' | 'suspended';
 }
 
@@ -256,6 +257,12 @@ export const authApi = {
   onboardMerchant(merchant: { name: string; email: string }) {
     return apiRequest<{ merchant: OnboardedMerchant }>('/api/platform/merchants', {
       method: 'POST', body: JSON.stringify(merchant),
+    });
+  },
+
+  activateMerchant(id: string) {
+    return apiRequest<{ merchant: OnboardedMerchant }>('/api/platform/merchants/' + encodeURIComponent(id) + '/activate', {
+      method: 'POST',
     });
   },
 

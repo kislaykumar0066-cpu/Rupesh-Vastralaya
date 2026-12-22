@@ -66,8 +66,9 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail, getP
     id: rosterKey(record.email),
     name: record.name,
     email: record.email,
+    hasWorkspace: Boolean(record.firebase_uid),
     status: record.requested_at && !record.approved_at ? 'pending' :
-      record.suspended ? 'suspended' : record.firebase_uid ? 'active' : 'approved',
+      record.suspended ? 'suspended' : (record.firebase_uid || record.activated_at) ? 'active' : 'approved',
   });
 
   async function requestAccess(decoded, user) {
@@ -111,6 +112,32 @@ export function createMerchantOnboarding({ firestore, HttpError, adminMail, getP
       });
       res.status(201).json({ merchant: summary(record) });
     });
+    app.post('/api/platform/merchants/:id/activate', requireAuth, requirePlatformAdmin, async (req, res) => {
+      if (!/^[a-f0-9]{64}$/.test(req.params.id)) throw new HttpError(400, 'Select a merchant to activate.');
+      const ref = roster.doc(req.params.id);
+      const merchant = await firestore.runTransaction(async (transaction) => {
+        const record = (await transaction.get(ref)).data();
+        if (!record) throw new HttpError(404, 'Merchant not found.');
+        if (normalizeEmail(record.email) === configuredAdmin) {
+          throw new HttpError(409, 'The Admin account cannot also be onboarded as a merchant.');
+        }
+        if (record.suspended) throw new HttpError(409, 'Use Restore access for a suspended merchant.');
+        if (summary(record).status === 'active') return record;
+
+        const now = new Date().toISOString();
+        const activated = {
+          ...record,
+          approved_at: record.approved_at ?? now,
+          approved_by: record.approved_by ?? req.auth.uid,
+          activated_at: now,
+          activated_by: req.auth.uid,
+        };
+        await transaction.set(ref, activated);
+        return activated;
+      });
+      res.json({ merchant: summary(merchant) });
+    });
+
     app.patch('/api/platform/merchants/:id/access', requireAuth, requirePlatformAdmin, async (req, res) => {
       const suspended = req.body?.suspended;
       if (!/^[a-f0-9]{64}$/.test(req.params.id) || typeof suspended !== 'boolean') {
