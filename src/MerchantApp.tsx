@@ -66,9 +66,14 @@ export function MerchantApp() {
             Rupesh Merchant
           </div>
           {signedIn && (
-            <button type="button" onClick={logout} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
-              <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <a href="/" className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                View Storefront
+              </a>
+              <button type="button" onClick={logout} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+                <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
+              </button>
+            </div>
           )}
         </div>
       </header>

@@ -33,6 +33,8 @@ export type CategoryNavFilter =
   | 'Kids Wear'
   | 'Festive Boys & Girls';
 
+type BuyNowSelection = Pick<CartItem, 'selectedSize' | 'selectedColor' | 'cutLengthCm'> & { productId: string };
+
 interface ShopContextType {
   // Authentication state is restored from the server-owned HttpOnly session.
   authRole: UserRole;
@@ -87,7 +89,8 @@ interface ShopContextType {
   isCheckoutOpen: boolean;
   setIsCheckoutOpen: (open: boolean) => void;
   checkoutSellerId: string;
-  startSellerCheckout: (seller: string) => void;
+  checkoutItems: CartItem[];
+  startSellerCheckout: (seller: string, selection?: BuyNowSelection) => void;
   placedOrderSuccess: Order | null;
   setPlacedOrderSuccess: (order: Order | null) => void;
   placeOrder: (orderInfo: {
@@ -207,9 +210,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     if (session.role === 'admin') setCurrentViewState('dashboard');
   };
 
-  const cancelPendingAuth = () => {
+  const cancelPendingAuth = (resumeCheckout = false) => {
     setPendingAuthAction(null);
     try { sessionStorage.removeItem('rv_pending_auth_action'); } catch {}
+    if (!resumeCheckout) saveBuyNowSelection(null);
   };
 
   const logout = async () => {
@@ -293,7 +297,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     if (authStatus === 'loading' || !pendingAuthAction) return;
     if (authRole === 'customer') {
       const action = pendingAuthAction;
-      cancelPendingAuth();
+      cancelPendingAuth(action === 'checkout');
       if (action === 'checkout') setIsCheckoutOpenState(true);
       else setIsAccountOpenState(true);
       return;
@@ -399,6 +403,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const [checkoutSellerId, setCheckoutSellerId] = useState(() => {
     try { return sessionStorage.getItem('rv_checkout_seller') || PRIMARY_SHOP; } catch { return PRIMARY_SHOP; }
   });
+  const [buyNowSelection, setBuyNowSelection] = useState<BuyNowSelection | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('rv_buy_now_selection');
+      return saved && sessionStorage.getItem('rv_pending_auth_action') === 'checkout' ? JSON.parse(saved) : null;
+    } catch { return null; }
+  });
   const [placedOrderSuccess, setPlacedOrderSuccess] = useState<Order | null>(null);
   const [activeInvoiceOrder, setActiveInvoiceOrder] = useState<Order | null>(null);
 
@@ -457,14 +467,25 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
 
   const [wishlist, setWishlist] = useState<string[]>(['prod-lw-1', 'prod-gw-1']);
   const [isAccountOpen, setIsAccountOpenState] = useState<boolean>(false);
-  const startSellerCheckout = (seller: string) => {
+  const saveBuyNowSelection = (selection: BuyNowSelection | null) => {
+    setBuyNowSelection(selection);
+    try {
+      if (selection) sessionStorage.setItem('rv_buy_now_selection', JSON.stringify(selection));
+      else sessionStorage.removeItem('rv_buy_now_selection');
+    } catch {}
+  };
+  const startSellerCheckout = (seller: string, selection?: BuyNowSelection) => {
+    saveBuyNowSelection(selection ?? null);
     setCheckoutSellerId(seller);
     try { sessionStorage.setItem('rv_checkout_seller', seller); } catch {}
     requireCustomer('checkout');
   };
   const setIsCheckoutOpen = (open: boolean) => {
     if (open) requireCustomer('checkout');
-    else setIsCheckoutOpenState(false);
+    else {
+      setIsCheckoutOpenState(false);
+      saveBuyNowSelection(null);
+    }
   };
   const setIsAccountOpen = (open: boolean) => {
     if (open) requireCustomer('account');
@@ -612,6 +633,18 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     }
   };
 
+  const buyNowProduct = buyNowSelection && publicProducts.find((product) => product.id === buyNowSelection.productId);
+  const checkoutItems: CartItem[] = buyNowSelection
+    ? (buyNowProduct && sellerIdOf(buyNowProduct) === checkoutSellerId ? [{
+        id: buyNowProduct.id,
+        product: buyNowProduct,
+        quantity: 1,
+        selectedSize: buyNowSelection.selectedSize,
+        selectedColor: buyNowSelection.selectedColor,
+        cutLengthCm: buyNowSelection.cutLengthCm,
+      }] : [])
+    : cart.filter((item) => sellerIdOf(item.product) === checkoutSellerId);
+
   const placeOrder = async (orderInfo: {
     customerName: string;
     customerPhone: string;
@@ -621,7 +654,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     expectedTotalPaise: number;
   }): Promise<Order> => {
     if (authStatus !== 'authenticated' || authRole !== 'customer') throw new Error('Sign in as a customer before placing an order.');
-    const selected = cart.filter((item) => sellerIdOf(item.product) === checkoutSellerId);
+    const selected = checkoutItems;
     if (!selected.length || selected.some((item) => item.unavailable)) throw new Error('Review unavailable items in this seller group.');
     const result = await authApi.placeOrder({
       ...orderInfo, sellerId: checkoutSellerId,
@@ -638,8 +671,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     });
     const newOrder = result.order;
     setOrders((previous) => [newOrder, ...previous.filter((order) => order.id !== newOrder.id)]);
-    const purchasedIds = new Set(selected.map((item) => item.id));
-    setCart((prior) => prior.filter((item) => !purchasedIds.has(item.id)));
+    if (!buyNowSelection) {
+      const purchasedIds = new Set(selected.map((item) => item.id));
+      setCart((prior) => prior.filter((item) => !purchasedIds.has(item.id)));
+    }
     result.complete();
     void refreshCatalog().catch(() => {});
     setPlacedOrderSuccess(newOrder);
@@ -700,6 +735,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         isCheckoutOpen,
         setIsCheckoutOpen,
         checkoutSellerId,
+        checkoutItems,
         startSellerCheckout,
         placedOrderSuccess,
         setPlacedOrderSuccess,

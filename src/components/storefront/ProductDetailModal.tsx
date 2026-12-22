@@ -93,10 +93,14 @@ export const ProductDetailModal: React.FC = () => {
 
   const handleBuyNow = () => {
     if (!canBuy || !offersDelivery) return;
-    addToCart(selectedProduct, selectedSize, selectedColor, 1, fabric ? cutLengthCm : undefined);
     setSelectedProduct(null);
     setIsCartOpen(false);
-    startSellerCheckout(sellerIdOf(selectedProduct));
+    startSellerCheckout(sellerIdOf(selectedProduct), {
+      productId: selectedProduct.id,
+      selectedSize,
+      selectedColor,
+      cutLengthCm: fabric ? cutLengthCm : undefined,
+    });
   };
 
   return (
@@ -377,7 +381,7 @@ export const ProductDetailModal: React.FC = () => {
                 className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-gold-500 hover:bg-gold-600 text-slate-950 shadow-lg flex items-center justify-center gap-2 transition-transform active:scale-95"
               >
                 <Sparkles className="w-4 h-4 fill-slate-950" />
-                <span>Buy Now (Express)</span>
+                <span>Buy Now</span>
               </button>
             </div>
 

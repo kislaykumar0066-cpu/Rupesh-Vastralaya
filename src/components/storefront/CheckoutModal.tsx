@@ -1,4 +1,4 @@
-import { cartItemPhoto, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cartItemPhoto, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerNameOf } from '../../lib/marketplace';
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
@@ -26,7 +26,7 @@ export const CheckoutModal: React.FC = () => {
   const { 
     isCheckoutOpen, 
     setIsCheckoutOpen, 
-    cart: allItems,
+    checkoutItems: cart,
     checkoutSellerId,
     placeOrder, 
     placedOrderSuccess, 
@@ -74,7 +74,6 @@ export const CheckoutModal: React.FC = () => {
 
   if (!isCheckoutOpen && !placedOrderSuccess) return null;
 
-  const cart = allItems.filter((item) => sellerIdOf(item.product) === checkoutSellerId);
   const cartTotal = cart.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
   const primaryShop = checkoutSellerId === PRIMARY_SHOP;
   const seller = cart[0] ? sellerNameOf(cart[0].product) : 'Seller';
@@ -131,6 +130,10 @@ export const CheckoutModal: React.FC = () => {
 
   // If order was successfully placed, render Celebration Screen
   if (placedOrderSuccess) {
+    const merchantOrder = Boolean(placedOrderSuccess.sellerId && placedOrderSuccess.sellerId !== PRIMARY_SHOP);
+    const confirmedSeller = merchantOrder
+      ? placedOrderSuccess.receipt?.storeName || 'the seller'
+      : 'Rupesh Vastralaya & Shopping Mall';
     return (
       <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
         <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 text-center relative">
@@ -148,7 +151,7 @@ export const CheckoutModal: React.FC = () => {
             Dhanyawad, {placedOrderSuccess.customerName}!
           </h2>
           <p className="text-xs text-slate-500 mb-4">
-            Your ethnic garment order has been received by <strong className="text-slate-700">Rupesh Vastralaya &amp; Shopping Mall</strong>.
+            Your ethnic garment order has been received by <strong className="text-slate-700">{confirmedSeller}</strong>.
           </p>
 
           {/* Order Summary Receipt Box */}
@@ -177,7 +180,7 @@ export const CheckoutModal: React.FC = () => {
             </div>
             <div className="p-2 bg-emerald-50 rounded-lg text-emerald-800 text-[11px] font-medium flex items-center gap-1.5 mt-2">
               <Truck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>Expected Delivery: Within 24-48 hrs in Hajipur &amp; Vaishali</span>
+              <span>{merchantOrder ? placedOrderSuccess.deliveryDateEstimated : 'Expected Delivery: Within 24-48 hrs in Hajipur & Vaishali'}</span>
             </div>
           </div>
 
