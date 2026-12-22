@@ -397,7 +397,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     subcategory: 'Sarees',
     price: 1999,
     originalPrice: 3999,
-    discountPercent: 50,
+    discountPercent: '',
     stockCount: 0,
     sizes: '',
     fabric: 'Pure Silk Blend',
@@ -508,7 +508,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       subcategory: 'Sarees',
       price: 1999,
       originalPrice: 3999,
-      discountPercent: 50,
+      discountPercent: '',
       stockCount: 0,
       sizes: '',
       fabric: 'Pure Silk Blend',
@@ -530,6 +530,19 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+  };
+
+  const updateNewProductDiscount = (update: Partial<Pick<typeof newProductForm, 'originalPrice' | 'discountPercent'>>) => {
+    setNewProductForm((current) => {
+      const form = { ...current, ...update };
+      const discount = Number(form.discountPercent);
+      if (form.discountPercent !== '' && discount >= 0 && discount <= 100) {
+        const originalPaise = Math.round(form.originalPrice * 100);
+        const discountBasisPoints = Math.round(discount * 100);
+        form.price = Math.round(originalPaise * (10_000 - discountBasisPoints) / 10_000) / 100;
+      }
+      return form;
+    });
   };
 
   // Handle Add Product Submit
@@ -2097,26 +2110,52 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Selling Price (₹)</label>
-                  <input
-                    type="number"
-                    required
-                    value={newProductForm.price}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, price: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="new-garment-mrp" className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
+                    <input
+                      id="new-garment-mrp"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={newProductForm.originalPrice}
+                      onChange={(event) => updateNewProductDiscount({ originalPrice: Number(event.target.value) })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
-                  <input
-                    type="number"
-                    required
-                    value={newProductForm.originalPrice}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, originalPrice: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
+                  <div>
+                    <label htmlFor="new-garment-discount" className="font-bold text-slate-700 block mb-1">Discount (%)</label>
+                    <input
+                      id="new-garment-discount"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      placeholder="e.g. 40"
+                      value={newProductForm.discountPercent}
+                      onChange={(event) => updateNewProductDiscount({ discountPercent: event.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="new-garment-price" className="font-bold text-slate-700 block mb-1">Selling Price (₹)</label>
+                    <input
+                      id="new-garment-price"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={newProductForm.price}
+                      onChange={(event) => {
+                        const price = Number(event.target.value);
+                        setNewProductForm((current) => ({ ...current, price, discountPercent: '' }));
+                      }}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                  </div>
                 </div>
 
                 {newInventory?.kind === 'variants' && <VariantStockSummary variants={newInventory.variants} />}
