@@ -575,8 +575,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       ...(!newInventory && {
         stockCount: Number(newProductForm.stockCount),
         sizes: sizesArray.length ? sizesArray : ['Free Size'],
-        colors: newProductForm.colors,
       }),
+      colors: newProductForm.colors,
       inventory: newInventory,
       variantPhotoUploads: photoUploads,
       publication: newPublication,
@@ -622,7 +622,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       variantPhotoUploads: photoUploads,
       publication: editingProduct.publication,
       expectedRevision: editingProduct.stockRevision ?? 0,
-      ...(!editingProduct.inventory && { colors: editingProduct.colors }),
+      colors: editingProduct.colors,
       ...(!editingProduct.inventory && editingProduct.stockCount !== editingProduct.expectedStockCount && {
         stockCount: editingProduct.stockCount,
         expectedStockCount: editingProduct.expectedStockCount,
@@ -2064,6 +2064,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
 
             <form onSubmit={handleAddProductSubmit} className="space-y-4 text-xs">
               <InventoryFields value={newInventory} onChange={setNewInventory} photoUrls={newVariantUploads}
+                savedColors={newProductForm.colors} onSwatchChange={(color) => setNewProductForm((current) => ({
+                  ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
+                }))}
                 onUploads={setNewVariantUploads} onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
               {!newInventory && <MerchantColorPicker multiple colors={newProductForm.colors} disabled={isSavingProduct}
                 onChange={(colors) => setNewProductForm((current) => ({ ...current, colors }))} />}
@@ -2409,7 +2412,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
               <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedRowIds={lockedRowIds}
-                savedColors={editingProduct.colors}
+                savedColors={editingProduct.colors} onSwatchChange={(color) => setEditingProduct((current) => current ? {
+                  ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
+                } : current)}
                 onChange={(update) => setEditingProduct((current) => current ? {
                   ...current, inventory: typeof update === 'function' ? update(current.inventory) : update,
                 } : current)}

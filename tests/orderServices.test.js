@@ -320,6 +320,38 @@ test('published variants each require an assigned photo. Draft photos stay priva
   assert.equal((await merchantWorkspace.getVariantPhoto('seller-a', product.id, red)).type, 'image/png');
 });
 
+test('custom colour samples persist on variant and whole-piece listings and survive older edits', async () => {
+  const { merchantWorkspace, add, edit } = await marketplaceFixture();
+  const swatchImage = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAgX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCQASe//9k=";
+  const color = { name: 'Juniper Haze', hex: '#22685b', swatchImage };
+  const photo = randomUUID();
+  const { product: variant } = await add('seller-a', {
+    name: 'Juniper Garment', colors: [color],
+    inventory: { kind: 'variants', variants: [
+      { id: 'm-juniper', size: 'M', color: color.name, available: 3, photoIds: [photo] },
+      { id: 'l-juniper', size: 'L', color: color.name, available: 2, photoIds: [photo] },
+    ] },
+    variantPhotoUploads: [{ id: photo, dataUrl: fixturePhoto }],
+  });
+  const { product: piece } = await add('seller-a', { name: 'Juniper Shawl', stockCount: 2, colors: [color] });
+  const olderColor = { name: color.name, hex: color.hex };
+  await edit('seller-a', variant.id, {
+    expectedRevision: variant.stockRevision, inventory: variant.inventory, colors: [olderColor],
+  });
+  await edit('seller-a', piece.id, { expectedRevision: piece.stockRevision, colors: [olderColor] });
+
+  const listings = await merchantWorkspace.publicProducts('seller-a', 'Fallback');
+  const garment = listings.find((listing) => listing.sourceId === variant.id);
+  const shawl = listings.find((listing) => listing.sourceId === piece.id);
+  assert.deepEqual(garment.colors, [color]);
+  assert.deepEqual(garment.inventory.variants.map((row) => row.color), [color.name, color.name]);
+  assert.deepEqual(shawl.colors, [color]);
+
+  await assert.rejects(add('seller-a', {
+    name: 'Invalid sample', colors: [{ ...color, swatchImage: 'https://example.test/sample.jpg' }],
+  }), { status: 400, message: 'Upload a valid colour sample image with a colour name.' });
+});
+
 test('variant photos survive older edits, reject foreign reuse, and follow the ordered variant', async () => {
   const { service, add, edit, merchantWorkspace, shirt } = await marketplaceFixture();
   const original = shirt.product.inventory.variants[0].photoIds[0];

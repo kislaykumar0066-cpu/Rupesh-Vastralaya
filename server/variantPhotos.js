@@ -38,7 +38,7 @@ export function withVariantPhotoUrls(product, workspace, { publicView = false } 
   };
 }
 
-function decodePhoto(dataUrl) {
+export function decodePhoto(dataUrl) {
   if (typeof dataUrl !== 'string' || dataUrl.length > MAX_PHOTO_LENGTH) return null;
   const match = /^data:(image\/(?:jpeg|png|webp));base64,([a-z0-9+/]+={0,2})$/i.exec(dataUrl);
   if (!match || match[2].length % 4 !== 0) return null;

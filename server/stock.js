@@ -17,11 +17,14 @@ export function withStockSummary(product) {
   const inStock = stock.kind === 'variants' ? stockCount > 0
     : stock.rolls.some((roll) => roll.availableCm >= stock.minCutCm);
   const rows = stock.kind === 'variants' ? stock.variants : stock.rolls;
-  const colors = [...new Set(rows.map((row) => row.color).filter(Boolean))].map((name) => ({
-    name,
-    hex: paletteHex.get(name.trim().toLowerCase()) ??
-      product.colors?.find((color) => color.name === name)?.hex ?? '#46608c',
-  }));
+  const colors = [...new Set(rows.map((row) => row.color).filter(Boolean))].map((name) => {
+    const saved = product.colors?.find((color) => color.name === name);
+    return {
+      name,
+      hex: paletteHex.get(name.trim().toLowerCase()) ?? saved?.hex ?? '#46608c',
+      ...(saved?.swatchImage ? { swatchImage: saved.swatchImage } : {}),
+    };
+  });
   const sizes = stock.kind === 'variants' ? [...new Set(stock.variants.map((variant) => variant.size).filter(Boolean))] : [];
   return { ...product, stockCount, inStock, sizes, colors };
 }

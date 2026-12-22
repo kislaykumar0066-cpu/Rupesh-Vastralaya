@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Camera, X } from 'lucide-react';
-import type { Inventory, Product, VariantPhotoUpload, VariantStock } from '../../types';
+import type { Inventory, ProductColor, VariantPhotoUpload, VariantStock } from '../../types';
 import { colorKey, inventoryColor, MerchantColorPicker } from './MerchantColorPicker';
 import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/variantPhotoEditor';
 
@@ -12,7 +12,8 @@ type Props = {
   onChange: Dispatch<SetStateAction<Inventory | undefined>>;
   lockType?: boolean;
   lockedRowIds?: ReadonlySet<string>;
-  savedColors?: Product['colors'];
+  savedColors?: ProductColor[];
+  onSwatchChange: (color: ProductColor) => void;
   photoUrls: Readonly<Record<string, string>>;
   onUploads: Dispatch<SetStateAction<Record<string, string>>>;
   onPreparing: (preparing: boolean) => void;
@@ -41,15 +42,17 @@ export function VariantStockSummary({ variants }: { variants: VariantStock[] }) 
 }
 
 export function InventoryFields({ value, onChange, lockType = false, lockedRowIds, savedColors = [],
-  photoUrls, onUploads, onPreparing, disabled = false }: Props) {
+  onSwatchChange, photoUrls, onUploads, onPreparing, disabled = false }: Props) {
   const [preparingRow, setPreparingRow] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<{ id: string; message: string } | null>(null);
   const updateVariant = (id: string, update: (row: VariantStock) => VariantStock) => onChange((current) =>
     current?.kind === 'variants' ? { ...current, variants: current.variants.map((row) => row.id === id ? update(row) : row) } : current);
 
   const rows = value?.kind === 'variants' ? value.variants : value?.rolls ?? [];
-  const colorOptions = [...new Set(rows.map((row) => row.color).filter(Boolean))]
-    .map((name) => inventoryColor(name, savedColors));
+  const colorOptions = [
+    ...savedColors,
+    ...[...new Set(rows.map((row) => row.color).filter(Boolean))].map((name) => inventoryColor(name, savedColors)),
+  ];
 
   async function addPhotos(row: VariantStock, files: File[]) {
     if (!files.length || preparingRow) return;
@@ -104,6 +107,7 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
               </div>
               <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
                 savedOptions={colorOptions} readOnly={saved} onChange={([selected]) => {
+                  if (selected?.swatchImage) onSwatchChange(selected);
                   const color = selected?.name ?? '';
                   updateVariant(row.id, (v) => ({
                     ...v, color, ...(colorKey(color) === colorKey(v.color) ? {} : { photoIds: [] }),
@@ -177,9 +181,12 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
           </div>
           <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
             savedOptions={colorOptions} readOnly={lockedRowIds?.has(row.id)}
-            onChange={([selected]) => onChange((current) => current?.kind === 'fabric'
-              ? { ...current, rolls: current.rolls?.map((roll) => roll.id === row.id ? { ...roll, color: selected?.name ?? '' } : roll) }
-              : current)} />
+            onChange={([selected]) => {
+              if (selected?.swatchImage) onSwatchChange(selected);
+              onChange((current) => current?.kind === 'fabric'
+                ? { ...current, rolls: current.rolls?.map((roll) => roll.id === row.id ? { ...roll, color: selected?.name ?? '' } : roll) }
+                : current);
+            }} />
         </div>)}
         <button type="button" className="text-sm font-bold text-brand-700" onClick={() => onChange({ ...value,
           rolls: [...(value.rolls ?? []), { id: crypto.randomUUID(), label: '', color: '', availableCm: 0 }],

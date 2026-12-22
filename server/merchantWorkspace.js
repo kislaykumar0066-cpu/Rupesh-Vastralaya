@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { editStock, publicStock, withStockSummary } from './stock.js';
-import { createVariantPhotos, variantPhotoUrl, withVariantPhotoUrls } from './variantPhotos.js';
+import { createVariantPhotos, decodePhoto, variantPhotoUrl, withVariantPhotoUrls } from './variantPhotos.js';
 
 export const PRIMARY_WORKSPACE = 'rupesh-vastralaya';
 export const isWorkspaceId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -15,6 +15,14 @@ const textFields = {
 const settingsFields = ['storeName', 'email', 'mobile', 'gstNumber', 'address', 'city', 'state', 'pincode'];
 const productKey = (workspace, productId) => createHash('sha256').update(workspace + ':' + productId).digest('hex');
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+const MAX_SWATCH_LENGTH = 4096;
+const MAX_SWATCHES_LENGTH = 80_000;
+
+function isColorSwatch(value) {
+  if (typeof value !== 'string' || value.length > MAX_SWATCH_LENGTH) return false;
+  const photo = decodePhoto(value);
+  return photo?.type === 'image/jpeg' && photo.bytes.at(-2) === 0xff && photo.bytes.at(-1) === 0xd9;
+}
 
 export function createMerchantWorkspace({ firestore, HttpError, starterProducts, requireActive = async () => {} }) {
   const inventory = firestore.collection('merchant_inventory');
@@ -107,13 +115,25 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       }
       product[field] = values.map((item) => item.trim()).filter(Boolean);
     }
-    if (!inventoryKind) {
+    if (!inventoryKind || Object.hasOwn(input, 'colors')) {
       const colors = input.colors ?? current.colors ?? [];
-      if (!Array.isArray(colors) || colors.length > 20 || colors.some((color) =>
+      if (!Array.isArray(colors) || colors.length > (inventoryKind ? 80 : 20) || colors.some((color) =>
         !isObject(color) || typeof color.name !== 'string' || color.name.length > 60 || !/^#[a-f\d]{6}$/i.test(color.hex))) {
         throw new HttpError(400, 'Invalid product colors.');
       }
-      product.colors = colors.map(({ name, hex }) => ({ name: name.trim(), hex }));
+      // Older merchant clients send the colour name and hex without the sample.
+      const previous = new Map((current.colors ?? []).map((color) => [color.name, color]));
+      const normalized = colors.map((color) => {
+        const name = color.name.trim();
+        const swatchImage = Object.hasOwn(color, 'swatchImage') ? color.swatchImage : previous.get(name)?.swatchImage;
+        if (swatchImage !== undefined && (!name || !isColorSwatch(swatchImage))) {
+          throw new HttpError(400, 'Upload a valid colour sample image with a colour name.');
+        }
+        return { name, hex: color.hex, ...(swatchImage ? { swatchImage } : {}) };
+      });
+      product.colors = inventoryKind
+        ? [...new Map([...previous, ...normalized.map((color) => [color.name, color])]).values()]
+        : normalized;
     }
     const hasSavedVariantPhotos = current.inventory?.kind === 'variants' &&
       current.inventory.variants.some((row) => row.photoIds?.length);
@@ -131,7 +151,11 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       if (typeof input[flag] === 'boolean') product[flag] = input[flag];
     }
     product.stockRevision = (current.stockRevision ?? 0) + 1;
-    return editStock(input, current, product, (message, status = 400) => { throw new HttpError(status, message); });
+    const updated = editStock(input, current, product, (message, status = 400) => { throw new HttpError(status, message); });
+    if ((updated.colors ?? []).reduce((total, color) => total + (color.swatchImage?.length ?? 0), 0) > MAX_SWATCHES_LENGTH) {
+      throw new HttpError(400, 'The colour sample images are too large together. Use fewer custom samples.');
+    }
+    return updated;
   };
 
   const writeStock = (transaction, { ref, workspace, product, archived = false }) =>

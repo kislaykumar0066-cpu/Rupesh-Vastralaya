@@ -7,6 +7,12 @@ export type Inventory =
   | { kind: 'variants'; variants: VariantStock[] }
   | { kind: 'fabric'; minCutCm: number; stepCm: number; rolls?: FabricRoll[]; limits?: Array<{ color: string; maxCm: number }> };
 
+export interface ProductColor {
+  name: string;
+  hex: string;
+  swatchImage?: string;
+}
+
 export interface Product {
   id: string;
   sourceId?: string;
@@ -30,7 +36,7 @@ export interface Product {
   inStock: boolean;
   stockCount: number;
   sizes: string[];
-  colors: { name: string; hex: string }[];
+  colors: ProductColor[];
   description: string;
   features: string[];
   fabric: string;

@@ -1,24 +1,26 @@
 import { useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import type { Product } from '../../types';
+import type { ProductColor } from '../../types';
 import palette from '../../../server/catalog-data/product-colors.json';
+import { ColorSwatch } from '../common/ColorSwatch';
+import { ColorSampleEditor } from './ColorSampleEditor';
 
-type ProductColor = Product['colors'][number];
 const MAX_PRODUCT_COLORS = 20;
 export const colorKey = (name: string) => name.trim().toLowerCase();
 
 export function inventoryColor(name: string, savedColors: ProductColor[] = []): ProductColor {
   const key = colorKey(name);
-  const known = palette.find((color) => colorKey(color.name) === key)
-    ?? savedColors.find((color) => color.name === name);
-  return { name, hex: known?.hex ?? '#46608c' };
+  const saved = savedColors.find((color) => color.name === name);
+  const known = palette.find((color) => colorKey(color.name) === key);
+  return { name, hex: known?.hex ?? saved?.hex ?? '#46608c', swatchImage: saved?.swatchImage };
 }
 
 function ColorLabel({ color }: { color: ProductColor }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-2">
-      <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full border border-slate-500/50"
-        style={{ backgroundColor: color.hex }} />
+      <ColorSwatch color={color} className={color.swatchImage
+        ? 'h-6 w-6 rounded-md border border-slate-500/50'
+        : 'h-4 w-4 rounded-full border border-slate-500/50'} />
       <span className="break-words">{color.name}</span>
     </span>
   );
@@ -37,17 +39,34 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const choices = new Map(palette.map((color) => [colorKey(color.name), color]));
+  const [showSampleEditor, setShowSampleEditor] = useState(false);
+  const choices = new Map<string, ProductColor>(palette.map((color) => [colorKey(color.name), color]));
   for (const color of [...savedOptions, ...colors]) choices.set(colorKey(color.name), color);
+  const options = [...choices.values()].sort((left, right) =>
+    Number(Boolean(right.swatchImage)) - Number(Boolean(left.swatchImage)));
 
   const close = () => {
     setOpen(false);
+    setShowSampleEditor(false);
     trigger.current?.focus();
   };
   const choose = (color: ProductColor) => {
     if (multiple) {
       const selected = colors.some((item) => item.name === color.name);
       onChange(selected ? colors.filter((item) => item.name !== color.name) : [...colors, color]);
+    } else {
+      onChange([color]);
+      close();
+    }
+  };
+  const acceptSample = (sample: ProductColor) => {
+    const name = choices.get(colorKey(sample.name))?.name ?? sample.name;
+    const color = { ...sample, name };
+    if (multiple) {
+      const selected = colors.some((item) => item.name === name);
+      if (!selected && colors.length >= MAX_PRODUCT_COLORS) return 'A product can have up to 20 colours.';
+      onChange(selected ? colors.map((item) => item.name === name ? color : item) : [...colors, color]);
+      setShowSampleEditor(false);
     } else {
       onChange([color]);
       close();
@@ -61,7 +80,7 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
 
   return (
     <div className="min-w-0" onKeyDown={(event) => {
-      if (open && event.key === 'Escape') {
+      if ((open || showSampleEditor) && event.key === 'Escape') {
         event.stopPropagation();
         close();
       }
@@ -73,7 +92,7 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
         <button ref={trigger} type="button" aria-labelledby={id + '-label ' + id + '-choice'}
           aria-expanded={open} aria-controls={open ? id + '-palette' : undefined} disabled={disabled}
           className={field + ' bg-white hover:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-60'}
-          onClick={() => setOpen(!open)}>
+          onClick={() => open ? close() : setOpen(true)}>
           <span id={id + '-choice'} className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">{chosen}</span>
           <ChevronDown aria-hidden="true" className={'h-4 w-4 ' + (open ? 'rotate-180' : '')} />
         </button>
@@ -88,7 +107,7 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
               No colour
             </button>
           )}
-          {[...choices.values()].map((color) => {
+          {options.map((color) => {
             const selected = colors.some((item) => item.name === color.name);
             return (
               <button key={color.name} type="button" aria-pressed={selected}
@@ -100,6 +119,19 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
             );
           })}
         </div>
+      )}
+      {(open || (readOnly && colors.length > 0)) && (
+        <>
+          <button type="button" disabled={disabled} aria-expanded={showSampleEditor}
+            className="mt-2 min-h-9 text-sm font-bold text-brand-700 hover:underline disabled:opacity-50"
+            onClick={() => setShowSampleEditor((visible) => !visible)}>
+            {readOnly ? (colors[0]?.swatchImage ? 'Change colour sample' : 'Upload colour sample') : 'Add custom colour'}
+          </button>
+          {showSampleEditor && (
+            <ColorSampleEditor fixedName={readOnly ? colors[0]?.name : undefined} disabled={disabled}
+              onAccept={acceptSample} onCancel={() => setShowSampleEditor(false)} />
+          )}
+        </>
       )}
     </div>
   );

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { cutMetres, hasSellerDelivery, PRIMARY_SHOP, selectionLabel, sellerIdOf, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
+import { ColorSwatch } from '../common/ColorSwatch';
 
 export const ProductDetailModal: React.FC = () => {
   const { 
@@ -244,10 +245,9 @@ export const ProductDetailModal: React.FC = () => {
                             : 'border-slate-200 hover:border-slate-300 text-slate-700'
                         }`}
                       >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/20"
-                          style={{ backgroundColor: color.hex }}
-                        />
+                        <ColorSwatch color={color} className={color.swatchImage
+                          ? 'h-6 w-6 rounded-md border border-black/20'
+                          : 'h-3.5 w-3.5 rounded-full border border-black/20'} />
                         <span>{color.name}</span>
                       </button>
                     ))}
