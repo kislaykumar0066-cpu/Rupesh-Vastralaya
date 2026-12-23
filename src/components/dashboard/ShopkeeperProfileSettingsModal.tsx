@@ -48,32 +48,18 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
   const locationRequest = useRef<AbortController | null>(null);
   const locationId = useId();
 
-  // Store & Contact Settings Form State
-  const [storeForm, setStoreForm] = useState({
-    storeName: storeSettings.storeName,
-    email: storeSettings.email,
-    mobile: storeSettings.mobile,
-    gstNumber: storeSettings.gstNumber,
-    address: storeSettings.address,
-    city: storeSettings.city,
-    state: storeSettings.state,
-    pincode: storeSettings.pincode,
-    deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
-  });
+  const { storeName, email, mobile, gstNumber, address, city, state, pincode } = storeSettings;
+  const [storeForm, setStoreForm] = useState({ storeName, email, mobile, gstNumber, address, city, state, pincode });
+  const savedDeliveryPincodes = (storeSettings.deliveryPincodes ?? []).join(', ');
+  const [deliveryPincodesInput, setDeliveryPincodesInput] = useState(savedDeliveryPincodes);
 
   useEffect(() => {
-    setStoreForm({
-      storeName: storeSettings.storeName,
-      email: storeSettings.email,
-      mobile: storeSettings.mobile,
-      gstNumber: storeSettings.gstNumber,
-      address: storeSettings.address,
-      city: storeSettings.city,
-      state: storeSettings.state,
-      pincode: storeSettings.pincode,
-      deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
-    });
-  }, [storeSettings, isAdminSettingsModalOpen]);
+    setStoreForm({ storeName, email, mobile, gstNumber, address, city, state, pincode });
+  }, [storeName, email, mobile, gstNumber, address, city, state, pincode, isAdminSettingsModalOpen]);
+
+  useEffect(() => {
+    setDeliveryPincodesInput(savedDeliveryPincodes);
+  }, [savedDeliveryPincodes, isAdminSettingsModalOpen]);
 
   useEffect(() => {
     setLocationLookup(null);
@@ -161,9 +147,33 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
     setLocationLookup({ kind: 'applied', message: 'Postal area added. Review the street and landmark before saving.' });
   }
 
+  function readDeliveryPincodes() {
+    const pincodes = deliveryPincodesInput.split(/[,\s]+/).filter(Boolean);
+    if (pincodes.length > 120 || pincodes.some(pin => !/^\d{6}$/.test(pin))) {
+      showToast('Enter up to 120 six-digit delivery PIN codes.', 'warning');
+      return null;
+    }
+    return pincodes;
+  }
+
+  async function saveDeliveryPincodes() {
+    if (isSaving) return;
+    const deliveryPincodes = readDeliveryPincodes();
+    if (!deliveryPincodes) return;
+
+    setIsSaving(true);
+    try {
+      await updateStoreSettings({ deliveryPincodes });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+    const deliveryPincodes = readDeliveryPincodes();
+    if (!deliveryPincodes) return;
     const cleanMobile = storeForm.mobile.replace(/\D/g, '').slice(-10);
     if (cleanMobile.length !== 10) {
       showToast('Please enter a valid 10-digit mobile number', 'warning');
@@ -184,7 +194,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
       city: storeForm.city.trim(),
       state: storeForm.state.trim(),
       pincode: storeForm.pincode.trim(),
-      deliveryPincodes: storeForm.deliveryPincodes.split(/[,\s]+/).filter(Boolean),
+      deliveryPincodes,
     });
 
     setIsSaving(false);
@@ -266,10 +276,21 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
           {/* TAB 1: STORE & CONTACT SETTINGS */}
           {activeTab === 'store' && (
             <form onSubmit={handleSaveStoreSettings} className="space-y-4">
-              <label className="block text-sm font-bold text-slate-800">Delivery PIN codes
-                <input value={storeForm.deliveryPincodes} onChange={(e) => setStoreForm({ ...storeForm, deliveryPincodes: e.target.value })}
-                  placeholder="844102, 844101" className="mt-1 w-full rounded-lg border border-slate-300 p-2 font-normal" />
-              </label>
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+                <label className="block text-sm font-bold text-slate-800">Delivery PIN codes
+                  <input value={deliveryPincodesInput} onChange={(e) => setDeliveryPincodesInput(e.target.value)}
+                    aria-describedby={locationId + '-delivery-help'} placeholder="844102, 844101"
+                    className="mt-1 w-full rounded-lg border border-slate-300 p-2 font-normal" />
+                </label>
+                <p id={locationId + '-delivery-help'} className="text-xs text-slate-600">
+                  Enter the PIN codes where this store offers cash on delivery. Use commas between codes.
+                </p>
+                <button type="button" disabled={isSaving || deliveryPincodesInput === savedDeliveryPincodes}
+                  onClick={() => void saveDeliveryPincodes()}
+                  className="min-h-10 rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white enabled:hover:bg-brand-800 disabled:opacity-50">
+                  Save delivery PIN codes
+                </button>
+              </div>
               <div className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-brand-900 text-xs flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <p>

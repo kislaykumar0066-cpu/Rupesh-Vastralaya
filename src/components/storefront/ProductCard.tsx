@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Heart, Star, ShoppingCart, Check, Eye, Sparkles } from 'lucide-react';
 import { Product } from '../../types';
-import { hasSellerDelivery, sellerNameOf } from '../../lib/marketplace';
+import { sellerNameOf } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 
 interface ProductCardProps {
@@ -14,7 +14,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const [selectedSize, setSelectedSize] = useState<string>(product.sizes[0] || 'Standard');
   const [justAdded, setJustAdded] = useState(false);
 
-  const opensOptions = Boolean(product.inventory) || product.colors.length > 1 || product.sizes.length > 1 || !hasSellerDelivery(product);
+  const opensOptions = Boolean(product.inventory) || product.colors.length > 1 || product.sizes.length > 1;
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (opensOptions) {

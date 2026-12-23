@@ -1,6 +1,6 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { cartItemPhoto, cartLinePaise, cutMetres, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cartItemPhoto, cartLinePaise, cutMetres, hasSellerDelivery, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import type { CartItem } from '../../types';
 
 export function CartDrawer() {
@@ -36,7 +36,8 @@ export function CartDrawer() {
           {[...groups].map(([seller, items]) => {
             const name = sellerNameOf(items[0].product);
             const total = items.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
-            const blocked = items.some((item) => item.unavailable);
+            const hasUnavailableItems = items.some((item) => item.unavailable);
+            const hasDelivery = items.every((item) => hasSellerDelivery(item.product));
             return (
               <section key={seller} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h3 className="font-bold text-slate-900">{name}</h3>
@@ -65,8 +66,9 @@ export function CartDrawer() {
                     </li>;
                   })}
                 </ul>
-                {blocked && <p className="mb-2 text-sm text-rose-700">Remove unavailable items to check out with this seller.</p>}
-                <button type="button" disabled={blocked} className="flex w-full items-center justify-between gap-2 rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+                {hasUnavailableItems && <p className="mb-2 text-sm text-rose-700">Remove unavailable items to check out with this seller.</p>}
+                {!hasDelivery && <p className="mb-2 text-sm text-slate-700">Online checkout opens when the seller enables delivery.</p>}
+                <button type="button" disabled={hasUnavailableItems || !hasDelivery} className="flex w-full items-center justify-between gap-2 rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => { setIsCartOpen(false); startSellerCheckout(seller); }}>
                   <span>Checkout with {name}</span><span className="flex shrink-0 items-center gap-1">₹{total.toLocaleString('en-IN')} <ArrowRight className="h-4 w-4" /></span>
                 </button>

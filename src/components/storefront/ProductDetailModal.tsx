@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { 
   X, 
   Star, 
@@ -31,6 +31,7 @@ export const ProductDetailModal: React.FC = () => {
   const [pincodeChecked, setPincodeChecked] = useState(false);
   const [length, setLength] = useState('');
   const [shared, setShared] = useState(false);
+  const deliveryNoticeId = useId();
 
   useEffect(() => {
     if (selectedProduct) {
@@ -89,7 +90,7 @@ export const ProductDetailModal: React.FC = () => {
     : sellerIdOf(selectedProduct) === PRIMARY_SHOP ? 'Delivery is checked at checkout.' : 'This seller has not enabled delivery yet.';
 
   const handleAddToCart = () => {
-    if (canBuy && offersDelivery) addToCart(selectedProduct, selectedSize, selectedColor, 1, fabric ? cutLengthCm : undefined);
+    if (canBuy) addToCart(selectedProduct, selectedSize, selectedColor, 1, fabric ? cutLengthCm : undefined);
   };
 
   const handleBuyNow = () => {
@@ -328,7 +329,11 @@ export const ProductDetailModal: React.FC = () => {
                     Check
                   </button>
                 </div>
-                {!offersDelivery && <p className="mt-2 text-xs font-medium text-slate-700">This seller has not enabled online delivery yet.</p>}
+                {!offersDelivery && (
+                  <p id={deliveryNoticeId} className="mt-2 text-xs font-medium text-slate-700">
+                    You can add this item to your cart. Online checkout opens when the seller enables delivery.
+                  </p>
+                )}
                 {offersDelivery && pincodeChecked && (
                   <p className="text-[11px] text-emerald-700 font-medium mt-2 flex items-center gap-1">
                     <Check className="w-3.5 h-3.5" />
@@ -368,8 +373,8 @@ export const ProductDetailModal: React.FC = () => {
             <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-3">
               <button
                 onClick={handleAddToCart}
-                disabled={!canBuy || !offersDelivery}
-                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-brand-50 hover:bg-brand-100 text-brand-700 border-2 border-brand-500 flex items-center justify-center gap-2 transition-transform active:scale-95"
+                disabled={!canBuy}
+                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-brand-50 enabled:hover:bg-brand-100 text-brand-700 border-2 border-brand-500 flex items-center justify-center gap-2 transition-transform enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ShoppingCart className="w-4 h-4" />
                 <span>Add to Cart</span>
@@ -378,7 +383,8 @@ export const ProductDetailModal: React.FC = () => {
               <button
                 onClick={handleBuyNow}
                 disabled={!canBuy || !offersDelivery}
-                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-gold-500 hover:bg-gold-600 text-slate-950 shadow-lg flex items-center justify-center gap-2 transition-transform active:scale-95"
+                aria-describedby={offersDelivery ? undefined : deliveryNoticeId}
+                className="py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-gold-500 enabled:hover:bg-gold-600 text-slate-950 enabled:shadow-lg flex items-center justify-center gap-2 transition-transform enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Sparkles className="w-4 h-4 fill-slate-950" />
                 <span>Buy Now</span>
