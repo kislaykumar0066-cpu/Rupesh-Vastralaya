@@ -109,7 +109,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
         ? 'Allow location in your browser settings and try again. You can also enter the address manually.'
         : code === 2 || code === 3
           ? 'Your device could not get a location. Turn on precise location and try again, or enter the address manually.'
-          : 'We could not find a mapped address this time. Try again or enter it manually.';
+          : 'Neither map service found an address for this location. Try again or enter the store address manually.';
       setLocationLookup({ kind: 'error', message });
     } finally {
       if (locationRequest.current === request) locationRequest.current = null;
@@ -119,16 +119,18 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
   function applyStoreAddress(address: StoreAddressSuggestion) {
     setStoreForm(current => ({
       ...current,
-      address: address.address,
+      address: address.areaOnly && current.address.trim() ? current.address : address.address,
       city: address.city || current.city,
       state: address.state || current.state,
-      pincode: address.pincode || current.pincode,
+      pincode: address.areaOnly && current.pincode.trim() ? current.pincode : address.pincode || current.pincode,
     }));
     setLocationLookup({
       kind: 'applied',
-      message: address.pincode
-        ? 'Address added. Check the details and add any landmark before saving.'
-        : 'Address added. Check or enter the PIN code before saving.',
+      message: address.areaOnly
+        ? 'Area added. Review the street, landmark and PIN before saving.'
+        : address.pincode
+          ? 'Address added. Check the details and add any landmark before saving.'
+          : 'Address added. Check or enter the PIN code before saving.',
     });
   }
 
@@ -161,6 +163,9 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
     setIsSaving(false);
     if (saved) setIsAdminSettingsModalOpen(false);
   };
+
+  const suggestion = locationLookup?.kind === 'suggestion' ? locationLookup.address : null;
+  const previewPincode = suggestion?.areaOnly && storeForm.pincode.trim() ? '' : suggestion?.pincode;
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
@@ -332,29 +337,35 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
                       {locationLookup?.kind === 'loading' ? 'Finding location…' : 'Use current location'}
                     </button>
                     <p id={locationId + '-source'} className="max-w-sm text-xs leading-relaxed text-slate-600">
-                      Use this at your store. Photon uses your location to look up the address.{' '}
+                      Use this at your store. Photon and BigDataCloud can use your location to look up the address or area.{' '}
                       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">© OpenStreetMap contributors</a>
                     </p>
                   </div>
 
-                  {locationLookup?.kind === 'suggestion' && (
+                  {suggestion && (
                     <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-xs text-slate-700">
                       <p role="status" className="font-semibold text-slate-900">
-                        <span className="block">Suggested address</span>
-                        {[locationLookup.address.address, locationLookup.address.city, locationLookup.address.state, locationLookup.address.pincode].filter(Boolean).join(', ')}
+                        <span className="block">{suggestion.areaOnly ? 'Suggested area' : 'Suggested address'}</span>
+                        {[suggestion.address, suggestion.city, suggestion.state, previewPincode].filter(Boolean).join(', ')}
                       </p>
-                      {locationLookup.address.nearbyPlace && <p>Nearby on the map · {locationLookup.address.nearbyPlace}</p>}
-                      {Number.isFinite(locationLookup.address.accuracy) && (
-                        <p>Device accuracy is about {Math.max(1, Math.round(locationLookup.address.accuracy))} m.</p>
+                      {suggestion.nearbyPlace && <p>Nearby on the map · {suggestion.nearbyPlace}</p>}
+                      {Number.isFinite(suggestion.accuracy) && (
+                        <p>Device accuracy is about {Math.max(1, Math.round(suggestion.accuracy))} m.</p>
                       )}
-                      {!locationLookup.address.pincode && <p>Check or enter the PIN code before saving.</p>}
+                      {suggestion.areaOnly && <p>Review the street and PIN before saving. Any street and PIN already entered stay in the form.</p>}
+                      {!suggestion.pincode && (
+                        <p>
+                          Check or enter the PIN code before saving.{' '}
+                          <a href="https://dac.indiapost.gov.in/mypincode/home" target="_blank" rel="noreferrer" className="underline">Find your PIN with India Post</a>
+                        </p>
+                      )}
                       <button
                         type="button"
                         disabled={isSaving}
-                        onClick={() => applyStoreAddress(locationLookup.address)}
+                        onClick={() => applyStoreAddress(suggestion)}
                         className="min-h-11 rounded-lg bg-brand-700 px-3 font-bold text-white hover:bg-brand-800 disabled:opacity-60"
                       >
-                        Use this address
+                        {suggestion.areaOnly ? 'Use this area' : 'Use this address'}
                       </button>
                     </div>
                   )}
