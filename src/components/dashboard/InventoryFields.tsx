@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useState, type ComponentPropsWithoutRef, type Dispatch, type SetStateAction } from 'react';
 import { Camera, X } from 'lucide-react';
 import type { Inventory, ProductColor, VariantPhotoUpload, VariantStock } from '../../types';
 import { colorKey, inventoryColor, MerchantColorPicker } from './MerchantColorPicker';
@@ -6,6 +6,29 @@ import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/
 
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm read-only:bg-slate-100';
 const newVariant = (): VariantStock => ({ id: crypto.randomUUID(), size: '', color: '', available: 0 });
+
+type QuantityInputProps = Pick<ComponentPropsWithoutRef<'input'>, 'id' | 'className' | 'min' | 'max' | 'placeholder' | 'required'> & {
+  value: number;
+  onValueChange: (value: number) => void;
+  showInitialZero?: boolean;
+};
+
+export function InventoryQuantityInput({ value, onValueChange, showInitialZero = false, ...inputProps }: QuantityInputProps) {
+  const [showZero, setShowZero] = useState(showInitialZero);
+
+  return <input
+    {...inputProps}
+    type="number"
+    inputMode="numeric"
+    step="1"
+    value={value === 0 && !showZero ? '' : String(value)}
+    onChange={(event) => {
+      const text = event.currentTarget.value;
+      setShowZero(text !== '');
+      onValueChange(Number(text));
+    }}
+  />;
+}
 
 type Props = {
   value?: Inventory;
@@ -82,7 +105,7 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
       <label className="block font-semibold">Sold by
         <select disabled={lockType} className={input} value={value?.kind || 'piece'} onChange={(event) => {
           if (event.target.value === 'variants') onChange({ kind: 'variants', variants: [newVariant()] });
-          else if (event.target.value === 'fabric') onChange({ kind: 'fabric', minCutCm: 100, stepCm: 25, rolls: [] });
+          else if (event.target.value === 'fabric') onChange({ kind: 'fabric', minCutCm: 0, stepCm: 0, rolls: [] });
           else onChange(undefined);
         }}>
           <option value="piece">Whole pieces</option>
@@ -102,8 +125,8 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
               <div className="grid grid-cols-2 gap-2">
                 <label>Size<input className={input} maxLength={60} readOnly={saved} value={row.size}
                   onChange={(event) => { const size = event.target.value; updateVariant(row.id, (v) => ({ ...v, size })); }} /></label>
-                <label>Available<input type="number" min="0" max="100000" step="1" required className={input} value={row.available}
-                  onChange={(event) => { const available = Number(event.target.value); updateVariant(row.id, (v) => ({ ...v, available })); }} /></label>
+                <label>Available<InventoryQuantityInput min="0" max="100000" className={input} value={row.available}
+                  showInitialZero={saved} onValueChange={(available) => updateVariant(row.id, (v) => ({ ...v, available }))} /></label>
               </div>
               <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
                 savedOptions={colorOptions} readOnly={saved} onChange={([selected]) => {
@@ -167,17 +190,20 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
       </>}
       {value?.kind === 'fabric' && <>
         <div className="grid grid-cols-2 gap-2">
-          <label>Minimum cut (cm)<input type="number" min="1" step="1" required className={input} value={value.minCutCm}
-            onChange={(event) => onChange({ ...value, minCutCm: Number(event.target.value) })} /></label>
-          <label>Sale increment (cm)<input type="number" min="1" step="1" required className={input} value={value.stepCm}
-            onChange={(event) => onChange({ ...value, stepCm: Number(event.target.value) })} /></label>
+          <label>Minimum cut (cm)<InventoryQuantityInput min="1" max="100000" required placeholder="e.g. 100" className={input} value={value.minCutCm}
+            onValueChange={(minCutCm) => onChange({ ...value, minCutCm })} /></label>
+          <label>Sale increment (cm)<InventoryQuantityInput min="1" max="100000" required placeholder="e.g. 25" className={input} value={value.stepCm}
+            onValueChange={(stepCm) => onChange({ ...value, stepCm })} /></label>
         </div>
         <p className="text-slate-600">Set the price per metre. Record each continuous roll or remnant separately.</p>
         {(value.rolls ?? []).map((row, i) => <div key={row.id} role="group" aria-label={'Roll ' + (i + 1)}
           className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
           <div className="grid grid-cols-2 gap-2">
             <label>Roll label<input required className={input} value={row.label} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, label: e.target.value } : v) })} /></label>
-            <label>Available (cm)<input type="number" min="0" step="1" required className={input} value={row.availableCm} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, availableCm: Number(e.target.value) } : v) })} /></label>
+            <label>Available (cm)<InventoryQuantityInput min="0" max="100000" className={input} value={row.availableCm}
+              showInitialZero={lockedRowIds?.has(row.id)} onValueChange={(availableCm) => onChange({ ...value,
+                rolls: value.rolls?.map((roll) => roll.id === row.id ? { ...roll, availableCm } : roll),
+              })} /></label>
           </div>
           <MerchantColorPicker colors={row.color ? [inventoryColor(row.color, savedColors)] : []}
             savedOptions={colorOptions} readOnly={lockedRowIds?.has(row.id)}

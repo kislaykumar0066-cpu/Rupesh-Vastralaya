@@ -42,7 +42,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { InventoryFields, VariantStockSummary } from './InventoryFields';
+import { InventoryFields, InventoryQuantityInput, VariantStockSummary } from './InventoryFields';
 import { MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
@@ -2173,12 +2173,13 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 {newInventory?.kind === 'variants' && <VariantStockSummary variants={newInventory.variants} />}
                 {!newInventory && <>
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Initial Stock Quantity</label>
-                  <input
-                    type="number"
-                    required
+                  <label htmlFor="new-garment-stock" className="font-bold text-slate-700 block mb-1">Initial Stock Quantity</label>
+                  <InventoryQuantityInput
+                    id="new-garment-stock"
+                    min="0"
+                    max="1000000"
                     value={newProductForm.stockCount}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, stockCount: Number(e.target.value) })}
+                    onValueChange={(stockCount) => setNewProductForm((current) => ({ ...current, stockCount }))}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
                   />
                 </div>
@@ -2474,12 +2475,14 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
 
                 {editingProduct.inventory?.kind === 'variants' && <VariantStockSummary variants={editingProduct.inventory.variants} />}
                 {!editingProduct.inventory && <div>
-                  <label className="font-bold text-slate-700 block mb-1">Stock Quantity</label>
-                  <input
-                    type="number"
-                    required
+                  <label htmlFor="edit-garment-stock" className="font-bold text-slate-700 block mb-1">Stock Quantity</label>
+                  <InventoryQuantityInput
+                    id="edit-garment-stock"
+                    min="0"
+                    max="1000000"
                     value={editingProduct.stockCount}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, stockCount: Number(e.target.value) })}
+                    showInitialZero
+                    onValueChange={(stockCount) => setEditingProduct((current) => current ? { ...current, stockCount } : current)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
                   />
                 </div>}
