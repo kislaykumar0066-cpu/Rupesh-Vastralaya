@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { 
   X, 
   Settings, 
@@ -7,6 +7,7 @@ import {
   Phone, 
   Mail, 
   MapPin, 
+  LocateFixed,
   FileText, 
   Check, 
   Sparkles,
@@ -15,6 +16,13 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { BusinessPackages } from '../packages/BusinessPackages';
+import { findStoreAddress, type StoreAddressSuggestion } from '../../lib/storeLocation';
+
+type LocationLookup =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'suggestion'; address: StoreAddressSuggestion }
+  | { kind: 'applied'; message: string };
 
 export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }> = ({ merchantOnly = false }) => {
   const { 
@@ -28,6 +36,9 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
 
   const [activeTab, setActiveTab] = useState<'store' | 'packages'>('store');
   const [isSaving, setIsSaving] = useState(false);
+  const [locationLookup, setLocationLookup] = useState<LocationLookup | null>(null);
+  const locationRequest = useRef<AbortController | null>(null);
+  const locationId = useId();
 
   // Store & Contact Settings Form State
   const [storeForm, setStoreForm] = useState({
@@ -37,6 +48,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
     gstNumber: storeSettings.gstNumber,
     address: storeSettings.address,
     city: storeSettings.city,
+    state: storeSettings.state,
     pincode: storeSettings.pincode,
     deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
   });
@@ -49,12 +61,76 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
       gstNumber: storeSettings.gstNumber,
       address: storeSettings.address,
       city: storeSettings.city,
+      state: storeSettings.state,
       pincode: storeSettings.pincode,
       deliveryPincodes: (storeSettings.deliveryPincodes ?? []).join(', '),
     });
   }, [storeSettings, isAdminSettingsModalOpen]);
 
+  useEffect(() => {
+    setLocationLookup(null);
+    return () => {
+      locationRequest.current?.abort();
+      locationRequest.current = null;
+    };
+  }, [isAdminSettingsModalOpen]);
+
   if (!isAdminSettingsModalOpen) return null;
+
+  async function useCurrentLocation() {
+    if (locationRequest.current || isSaving) return;
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setLocationLookup({ kind: 'error', message: 'Location is unavailable in this browser. You can enter your store address manually.' });
+      return;
+    }
+    if (!navigator.onLine) {
+      setLocationLookup({ kind: 'error', message: 'Reconnect to the internet to look up your address, or enter it manually.' });
+      return;
+    }
+
+    const request = new AbortController();
+    locationRequest.current = request;
+    setLocationLookup({ kind: 'loading' });
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 15000,
+        });
+      });
+      if (request.signal.aborted) return;
+      const address = await findStoreAddress(position.coords, request.signal);
+      if (!request.signal.aborted) setLocationLookup({ kind: 'suggestion', address });
+    } catch (error) {
+      if (request.signal.aborted) return;
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      const message = code === 1
+        ? 'Allow location in your browser settings and try again. You can also enter the address manually.'
+        : code === 2 || code === 3
+          ? 'Your device could not get a location. Turn on precise location and try again, or enter the address manually.'
+          : 'We could not find a mapped address this time. Try again or enter it manually.';
+      setLocationLookup({ kind: 'error', message });
+    } finally {
+      if (locationRequest.current === request) locationRequest.current = null;
+    }
+  }
+
+  function applyStoreAddress(address: StoreAddressSuggestion) {
+    setStoreForm(current => ({
+      ...current,
+      address: address.address,
+      city: address.city || current.city,
+      state: address.state || current.state,
+      pincode: address.pincode || current.pincode,
+    }));
+    setLocationLookup({
+      kind: 'applied',
+      message: address.pincode
+        ? 'Address added. Check the details and add any landmark before saving.'
+        : 'Address added. Check or enter the PIN code before saving.',
+    });
+  }
 
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,6 +153,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
       gstNumber: storeForm.gstNumber.trim().toUpperCase(),
       address: storeForm.address.trim(),
       city: storeForm.city.trim(),
+      state: storeForm.state.trim(),
       pincode: storeForm.pincode.trim(),
       deliveryPincodes: storeForm.deliveryPincodes.split(/[,\s]+/).filter(Boolean),
     });
@@ -242,34 +319,107 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Store Address / Locality
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={storeForm.address}
-                        onChange={(e) => setStoreForm({ ...storeForm, address: e.target.value })}
-                        required
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-800 focus:ring-2 focus:ring-brand-500 outline-none"
-                      />
-                      <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    </div>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <button
+                      type="button"
+                      onClick={() => void useCurrentLocation()}
+                      disabled={isSaving || locationLookup?.kind === 'loading'}
+                      aria-describedby={locationId + '-source'}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-brand-200 px-3 text-xs font-bold text-brand-800 hover:bg-brand-50 disabled:opacity-60"
+                    >
+                      <LocateFixed className="h-4 w-4" aria-hidden="true" />
+                      {locationLookup?.kind === 'loading' ? 'Finding location…' : 'Use current location'}
+                    </button>
+                    <p id={locationId + '-source'} className="max-w-sm text-xs leading-relaxed text-slate-600">
+                      Use this at your store. Photon uses your location to look up the address.{' '}
+                      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">© OpenStreetMap contributors</a>
+                    </p>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      PIN Code
+                  {locationLookup?.kind === 'suggestion' && (
+                    <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-xs text-slate-700">
+                      <p role="status" className="font-semibold text-slate-900">
+                        <span className="block">Suggested address</span>
+                        {[locationLookup.address.address, locationLookup.address.city, locationLookup.address.state, locationLookup.address.pincode].filter(Boolean).join(', ')}
+                      </p>
+                      {locationLookup.address.nearbyPlace && <p>Nearby on the map · {locationLookup.address.nearbyPlace}</p>}
+                      {Number.isFinite(locationLookup.address.accuracy) && (
+                        <p>Device accuracy is about {Math.max(1, Math.round(locationLookup.address.accuracy))} m.</p>
+                      )}
+                      {!locationLookup.address.pincode && <p>Check or enter the PIN code before saving.</p>}
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => applyStoreAddress(locationLookup.address)}
+                        className="min-h-11 rounded-lg bg-brand-700 px-3 font-bold text-white hover:bg-brand-800 disabled:opacity-60"
+                      >
+                        Use this address
+                      </button>
+                    </div>
+                  )}
+                  {locationLookup?.kind === 'error' && <p role="alert" className="text-xs text-rose-700">{locationLookup.message}</p>}
+                  {locationLookup?.kind === 'applied' && <p role="status" className="text-xs text-emerald-800">{locationLookup.message}</p>}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label htmlFor={locationId + '-address'} className="mb-1 block text-xs font-semibold text-slate-700">
+                        Store Address / Locality
+                      </label>
+                      <div className="relative">
+                        <textarea
+                          id={locationId + '-address'}
+                          rows={2}
+                          maxLength={240}
+                          autoComplete="street-address"
+                          value={storeForm.address}
+                          onChange={(e) => setStoreForm({ ...storeForm, address: e.target.value })}
+                          required
+                          className="w-full resize-y rounded-xl border border-slate-300 py-2.5 pl-9 pr-3 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-500"
+                        />
+                        <MapPin className="absolute left-3 top-3 h-4 w-4 text-slate-400" aria-hidden="true" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor={locationId + '-pincode'} className="mb-1 block text-xs font-semibold text-slate-700">
+                        PIN Code
+                      </label>
+                      <input
+                        id={locationId + '-pincode'}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="postal-code"
+                        value={storeForm.pincode}
+                        onChange={(e) => setStoreForm({ ...storeForm, pincode: e.target.value })}
+                        required
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-xs font-bold text-brand-700 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">
+                      City / District
+                      <input
+                        type="text"
+                        autoComplete="address-level2"
+                        maxLength={240}
+                        value={storeForm.city}
+                        onChange={(e) => setStoreForm({ ...storeForm, city: e.target.value })}
+                        className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
                     </label>
-                    <input
-                      type="text"
-                      value={storeForm.pincode}
-                      onChange={(e) => setStoreForm({ ...storeForm, pincode: e.target.value })}
-                      required
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-brand-700 focus:ring-2 focus:ring-brand-500 outline-none font-mono"
-                    />
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      State
+                      <input
+                        type="text"
+                        autoComplete="address-level1"
+                        maxLength={240}
+                        value={storeForm.state}
+                        onChange={(e) => setStoreForm({ ...storeForm, state: e.target.value })}
+                        className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </label>
                   </div>
                 </div>
               </div>
