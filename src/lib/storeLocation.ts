@@ -10,6 +10,12 @@ export interface StoreAddressSuggestion {
 
 type AddressDetails = Omit<StoreAddressSuggestion, 'accuracy'>;
 
+export type MapLookupStatus = 'no-address' | 'unavailable' | 'ip-estimate';
+
+type StoreLocationResult =
+  | { address: StoreAddressSuggestion }
+  | { address: null; streetStatus: MapLookupStatus; areaStatus: MapLookupStatus };
+
 interface PhotonResult {
   features?: { properties?: Record<string, unknown> }[];
 }
@@ -42,7 +48,7 @@ function readPincode(value: unknown): string {
   return /^[1-9]\d{5}$/.test(pin) ? pin : '';
 }
 
-async function lookupAddress<T>(url: URL, signal: AbortSignal): Promise<T | null> {
+async function lookupAddress<T>(url: URL, signal: AbortSignal): Promise<{ data: T } | null> {
   if (signal.aborted) return null;
   const request = new AbortController();
   const cancel = () => request.abort();
@@ -55,7 +61,7 @@ async function lookupAddress<T>(url: URL, signal: AbortSignal): Promise<T | null
       referrerPolicy: 'no-referrer',
       cache: 'no-store',
     });
-    return response.ok ? await response.json() : null;
+    return response.ok ? { data: await response.json() } : null;
   } catch {
     return null;
   } finally {
@@ -111,11 +117,12 @@ function areaAddress(result: AreaResult | null): AddressDetails | null {
 export async function findStoreAddress(
   { latitude, longitude, accuracy }: GeolocationCoordinates,
   signal: AbortSignal,
-): Promise<StoreAddressSuggestion> {
+): Promise<StoreLocationResult> {
   const streetUrl = new URL('https://photon.komoot.io/reverse');
   streetUrl.search = new URLSearchParams({ lat: String(latitude), lon: String(longitude) }).toString();
-  const street = mappedAddress(await lookupAddress<PhotonResult>(streetUrl, signal));
-  if (street?.pincode) return { ...street, accuracy };
+  const streetReply = await lookupAddress<PhotonResult>(streetUrl, signal);
+  const street = mappedAddress(streetReply?.data ?? null);
+  if (street?.pincode) return { address: { ...street, accuracy } };
 
   const areaUrl = new URL('https://api.bigdatacloud.net/data/reverse-geocode-client');
   areaUrl.search = new URLSearchParams({
@@ -123,13 +130,19 @@ export async function findStoreAddress(
     longitude: String(longitude),
     localityLanguage: 'en',
   }).toString();
-  const area = areaAddress(await lookupAddress<AreaResult>(areaUrl, signal));
+  const areaReply = await lookupAddress<AreaResult>(areaUrl, signal);
+  const area = areaAddress(areaReply?.data ?? null);
   if (street) {
     const sameLocality = area &&
       street.state.toLowerCase() === area.state.toLowerCase() &&
       street.address.toLowerCase().split(',').some(part => part.trim() === area.address.toLowerCase());
-    return { ...street, pincode: sameLocality ? area.pincode : '', accuracy };
+    return { address: { ...street, pincode: sameLocality ? area.pincode : '', accuracy } };
   }
-  if (area) return { ...area, accuracy };
-  throw new Error('No mapped store address was returned.');
+  if (area) return { address: { ...area, accuracy } };
+  return {
+    address: null,
+    streetStatus: streetReply ? 'no-address' : 'unavailable',
+    areaStatus: areaReply?.data?.lookupSource === 'ipGeolocation' ? 'ip-estimate' :
+      areaReply ? 'no-address' : 'unavailable',
+  };
 }

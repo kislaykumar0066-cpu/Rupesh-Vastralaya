@@ -16,12 +16,20 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { BusinessPackages } from '../packages/BusinessPackages';
-import { findStoreAddress, type StoreAddressSuggestion } from '../../lib/storeLocation';
+import { findStoreAddress, type MapLookupStatus, type StoreAddressSuggestion } from '../../lib/storeLocation';
+import { BiharPostalAreaPicker, type BiharPostalArea } from './BiharPostalAreaPicker';
+
+const mapLookupMessage: Record<MapLookupStatus, string> = {
+  'no-address': 'returned no address',
+  unavailable: 'did not respond',
+  'ip-estimate': 'returned an IP estimate',
+};
 
 type LocationLookup =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'suggestion'; address: StoreAddressSuggestion }
+  | { kind: 'unmapped'; streetStatus: MapLookupStatus; areaStatus: MapLookupStatus; mapUrl: string; accuracy: number }
   | { kind: 'applied'; message: string };
 
 export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }> = ({ merchantOnly = false }) => {
@@ -100,8 +108,16 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
         });
       });
       if (request.signal.aborted) return;
-      const address = await findStoreAddress(position.coords, request.signal);
-      if (!request.signal.aborted) setLocationLookup({ kind: 'suggestion', address });
+      const result = await findStoreAddress(position.coords, request.signal);
+      if (request.signal.aborted) return;
+      if (result.address) {
+        setLocationLookup({ kind: 'suggestion', address: result.address });
+      } else {
+        const { latitude, longitude, accuracy } = position.coords;
+        const mapUrl = new URL('https://www.google.com/maps/search/');
+        mapUrl.search = new URLSearchParams({ api: '1', query: latitude + ',' + longitude }).toString();
+        setLocationLookup({ kind: 'unmapped', streetStatus: result.streetStatus, areaStatus: result.areaStatus, mapUrl: mapUrl.href, accuracy });
+      }
     } catch (error) {
       if (request.signal.aborted) return;
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
@@ -109,7 +125,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
         ? 'Allow location in your browser settings and try again. You can also enter the address manually.'
         : code === 2 || code === 3
           ? 'Your device could not get a location. Turn on precise location and try again, or enter the address manually.'
-          : 'Neither map service found an address for this location. Try again or enter the store address manually.';
+          : 'Address lookup could not be completed. Try again or enter the store address manually.';
       setLocationLookup({ kind: 'error', message });
     } finally {
       if (locationRequest.current === request) locationRequest.current = null;
@@ -132,6 +148,17 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
           ? 'Address added. Check the details and add any landmark before saving.'
           : 'Address added. Check or enter the PIN code before saving.',
     });
+  }
+
+  function applyPostalArea(area: BiharPostalArea) {
+    setStoreForm(current => ({
+      ...current,
+      address: current.address.trim() ? current.address : area.locality,
+      city: area.district,
+      state: 'Bihar',
+      pincode: area.pincode,
+    }));
+    setLocationLookup({ kind: 'applied', message: 'Postal area added. Review the street and landmark before saving.' });
   }
 
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
@@ -367,6 +394,27 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
                       >
                         {suggestion.areaOnly ? 'Use this area' : 'Use this address'}
                       </button>
+                    </div>
+                  )}
+                  {locationLookup?.kind === 'unmapped' && (
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+                      <div role="status">
+                        <p className="font-semibold text-slate-900">Device location found</p>
+                        <p>The street map {mapLookupMessage[locationLookup.streetStatus]}. The locality service {mapLookupMessage[locationLookup.areaStatus]}.</p>
+                        {Number.isFinite(locationLookup.accuracy) && (
+                          <p>Device accuracy is about {Math.max(1, Math.round(locationLookup.accuracy))} m.</p>
+                        )}
+                      </div>
+                      <a
+                        href={locationLookup.mapUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-brand-200 bg-white px-3 font-semibold text-brand-800 hover:bg-brand-50"
+                      >
+                        <MapPin className="h-4 w-4" aria-hidden="true" />
+                        Open detected point on map
+                      </a>
+                      <BiharPostalAreaPicker onSelect={applyPostalArea} />
                     </div>
                   )}
                   {locationLookup?.kind === 'error' && <p role="alert" className="text-xs text-rose-700">{locationLookup.message}</p>}
