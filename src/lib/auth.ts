@@ -28,8 +28,6 @@ export interface AuthSession {
   csrfToken: string;
 }
 
-export type MerchantLoginRole = 'platform-admin' | 'merchant';
-
 export interface OnboardedMerchant {
   id: string;
   name: string;
@@ -108,7 +106,7 @@ async function sendVerificationEmail(user: User) {
   }
 }
 
-const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: MerchantLoginRole): Promise<AuthSession> => {
+const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: 'merchant'): Promise<AuthSession> => {
   const user = auth.currentUser;
   if (!user || !user.email) throw new Error('Firebase did not return a signed-in user.');
   if (!user.emailVerified) throw new Error(portalRole ? 'Sign in with a verified Google account.' :
@@ -121,7 +119,7 @@ const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: MerchantL
   return session;
 };
 
-const finishFirebaseSignIn = async (signIn: () => Promise<unknown>, merchantOnly: boolean, portalRole?: MerchantLoginRole) => {
+const finishFirebaseSignIn = async (signIn: () => Promise<unknown>, merchantOnly: boolean, portalRole?: 'merchant') => {
   try {
     await signIn();
     return await exchangeCurrentUser(merchantOnly, portalRole);
@@ -180,8 +178,8 @@ export const authApi = {
     }, merchantOnly);
   },
 
-  loginToMerchantApp(role: MerchantLoginRole) {
-    return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, role);
+  loginToMerchantApp() {
+    return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, 'merchant');
   },
 
   async requestMerchantAccess() {
