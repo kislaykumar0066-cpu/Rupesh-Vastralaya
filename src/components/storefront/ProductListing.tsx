@@ -404,7 +404,11 @@ export const ProductListing: React.FC = () => {
                         className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left">
                         {product.images[0] && <img alt="" loading="lazy" src={product.images[0]} className="h-14 w-12 shrink-0 rounded-md object-cover" />}
                         <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{product.name}</span><span className="text-xs text-slate-600">{sellerNameOf(product)}</span></span>
-                        <span className="text-right text-sm font-semibold">₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}{!product.inStock && <span className="block text-xs text-rose-700">Sold out</span>}</span>
+                        <span className="text-right text-sm font-semibold">
+                          ₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}
+                          {!product.inStock && <span className="block text-xs text-rose-700">Sold out</span>}
+                          <span className="block text-xs text-brand-700">View details</span>
+                        </span>
                       </button>)}
                 </div>
                 {limit < filteredProducts.length && <button type="button" className="mx-auto mt-5 block rounded-xl border border-brand-700 px-4 py-3 text-sm font-bold text-brand-700" onClick={() => setLimit(limit + 24)}>Show more products</button>}

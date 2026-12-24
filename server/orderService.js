@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isPublished, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
 import { releaseLine, reserveLine } from './stock.js';
+import { checkDelivery, deliveryErrors, readDeliveryLocation } from './delivery.js';
 
 export const COD = 'Cash on Delivery (Pay when delivered)';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -65,8 +66,11 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       city: text(input.address.city, 100, 'city'), state: text(input.address.state, 100, 'state'), pincode: digits,
     };
     if (!address.city || !address.state) throw new HttpError(400, 'Enter a delivery city and state.');
+    const deliveryLocation = readDeliveryLocation(input.deliveryLocation);
+    if (input.deliveryLocation !== undefined && !deliveryLocation) throw new HttpError(400, 'Enter a valid delivery pin.');
     return { name, phone, address, items, couponCode: text(input.couponCode ?? '', 48, 'coupon').toUpperCase(),
-      expectedTotalPaise: input.expectedTotalPaise, ...(seller === PRIMARY_WORKSPACE ? {} : { seller }) };
+      expectedTotalPaise: input.expectedTotalPaise, ...(seller === PRIMARY_WORKSPACE ? {} : { seller }),
+      ...(deliveryLocation ? { deliveryLocation } : {}) };
   }
 
   function checkoutRef(uid, key) {
@@ -113,10 +117,10 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         }
       }
       const settings = (await transaction.get(merchantWorkspace.settings.doc(workspace))).data();
-      const deliveryPincodes = settings?.deliveryPincodes;
-      if ((workspace !== PRIMARY_WORKSPACE || deliveryPincodes?.length) && !deliveryPincodes?.includes(details.address.pincode)) {
-        conflict('This seller does not offer cash on delivery to that PIN code.');
-      }
+      const delivery = checkDelivery(settings, workspace === PRIMARY_WORKSPACE, {
+        location: details.deliveryLocation, pincode: details.address.pincode,
+      });
+      if (delivery.status !== 'eligible') throw new HttpError(409, ...(deliveryErrors[delivery.status] ?? deliveryErrors.unavailable));
       let subtotalPaise = 0;
       const items = details.items.map((item) => {
         const { product } = reservations.get(item.productId);
@@ -147,6 +151,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         email_normalized: user.email.trim().toLowerCase(),
         order_number: orderNumber,
         shipping_address: details.address,
+        ...(delivery.mode === 'radius' ? { delivery_location: details.deliveryLocation } : {}),
         items,
         total_amount: totalPaise / 100,
         discount_amount: discountPaise / 100,

@@ -166,12 +166,13 @@ const fixturePhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQA
 async function marketplaceFixture() {
   const firestore = firestoreFixture();
   let suspended = false;
-  const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts: [] });
+  const requireActive = async (workspace) => {
+    if (workspace === 'seller-a' && suspended) throw new HttpError(403, 'Suspended');
+  };
+  const merchantWorkspace = createMerchantWorkspace({ firestore, HttpError, starterProducts: [], requireActive });
   const service = createOrderService({
     firestore, merchantWorkspace, HttpError, marketplaceEnabled: true, sheetsEnabled: true,
-    async requireActive(workspace) {
-      if (workspace === 'seller-a' && suspended) throw new HttpError(403, 'Suspended');
-    },
+    requireActive,
     async requireSuspended(id) {
       if (suspended && id === 'roster-a') return { workspace: 'seller-a' };
       throw new HttpError(404, 'Suspended workspace not found.');
@@ -190,6 +191,9 @@ async function marketplaceFixture() {
   }, { status() { return this; }, json: resolve }, reject));
   const edit = (workspace, id, body) => new Promise((resolve, reject) => fixtures.get('/api/merchant/products/:id')({
     auth: { workspace }, params: { id }, body: JSON.parse(JSON.stringify(body)),
+  }, { json: resolve }, reject));
+  const saveSettings = (workspace, body) => new Promise((resolve, reject) => fixtures.get('/api/merchant/settings')({
+    auth: { workspace }, body,
   }, { json: resolve }, reject));
   await merchantWorkspace.settings.doc('seller-a').set({ storeName: 'Shop A', deliveryPincodes: ['844102'] });
   await merchantWorkspace.settings.doc('seller-b').set({ storeName: 'Shop B', deliveryPincodes: ['844102'] });
@@ -212,7 +216,7 @@ async function marketplaceFixture() {
       items: [{ productId: fabric.product.id, quantity: 1, selectedColor: 'Blue', cutLengthCm: lengthCm }],
       ...overrides,
     }) });
-  return { service, firestore, add, edit, merchantWorkspace, placeCut, fabric, shirt, suspend: () => { suspended = true; } };
+  return { service, firestore, add, edit, saveSettings, merchantWorkspace, placeCut, fabric, shirt, suspend: () => { suspended = true; } };
 }
 
 test('public catalog omits drafts and exposes the longest cut instead of internal rolls', async () => {
@@ -256,6 +260,44 @@ test('fabric checkout respects PIN codes, cut increments, one roll, and last-len
   const started = await service.updateStatus(order.id, 'Start cutting', 'seller-a');
   assert.equal(started.cut_state, 'cutting');
   await assert.rejects(service.updateStatus(order.id, 'Cancelled', 'seller-a'), { status: 409 });
+});
+
+test('a saved shop pin applies the inclusive 10 km radius before stock is reserved', async () => {
+  const { merchantWorkspace, placeCut, saveSettings, suspend } = await marketplaceFixture();
+  const shop = { latitude: 25.7, longitude: 85.25 };
+  const pincode = '844102';
+  const destination = (distanceKm) => ({
+    latitude: shop.latitude + (distanceKm / 6371.0088) * (180 / Math.PI), longitude: shop.longitude,
+  });
+  const preview = (location, pin = pincode) => merchantWorkspace.previewDelivery('seller-a', { location, pincode: pin });
+  assert.deepEqual(await preview(undefined), { mode: 'pincode', status: 'eligible' });
+  assert.deepEqual(await preview(destination(2), '110001'), { mode: 'pincode', status: 'outside-pincode' });
+  await assert.rejects(saveSettings('seller-a', { deliveryLocation: { ...shop, latitude: 91 } }), { status: 400 });
+  assert.deepEqual((await saveSettings('seller-a', { deliveryLocation: shop })).settings,
+    { storeName: 'Shop A', deliveryPincodes: [pincode], deliveryLocation: shop });
+  assert.deepEqual(await merchantWorkspace.previewDelivery('seller-b', { pincode }), { mode: 'pincode', status: 'eligible' });
+
+  const [listing] = await merchantWorkspace.publicProducts('seller-a', 'Fallback');
+  assert.equal(listing.deliveryMode, 'radius');
+  assert.equal(listing.deliveryLocation, undefined);
+  assert.deepEqual(await preview(destination(9.99), '110001'), { mode: 'radius', status: 'eligible' });
+  assert.deepEqual(await preview(destination(10)), { mode: 'radius', status: 'eligible' });
+  assert.deepEqual(await preview(destination(10.01)), { mode: 'radius', status: 'outside-radius' });
+  await assert.rejects(preview({ ...shop, longitude: '85.25' }), { status: 400 });
+  await assert.rejects(placeCut(100), { code: 'DELIVERY_LOCATION_REQUIRED', status: 409 });
+  await assert.rejects(placeCut(100, { deliveryLocation: destination(10.01) }), { code: 'OUTSIDE_DELIVERY_RADIUS', status: 409 });
+  const stock = async () => (await merchantWorkspace.readProducts('seller-a'))[0].stockCount;
+  assert.equal(await stock(), 350);
+  const key = randomUUID();
+  const input = { deliveryLocation: destination(10), address: { ...checkout().address, pincode: '110001' } };
+  const { order } = await placeCut(100, input, user, key);
+  assert.deepEqual(order.delivery_location, input.deliveryLocation);
+  assert.equal(order.shipping_address.pincode, '110001');
+  assert.equal(order.shipping_address.latitude, undefined);
+  assert.equal((await placeCut(100, input, user, key)).created, false);
+  assert.equal(await stock(), 250);
+  suspend();
+  await assert.rejects(preview(shop), { status: 403 });
 });
 
 test('Admin can resolve only the suspended seller order and a cut stays out of the original roll', async () => {

@@ -3,6 +3,7 @@ import { UserPlus } from 'lucide-react';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import type { Order, OrderAction } from '../../types';
 import { authApi, type OnboardedMerchant } from '../../lib/auth';
+import { deliveryMapUrl } from '../common/DeliveryPointPicker';
 
 const canActivate = (merchant: OnboardedMerchant) => merchant.status === 'pending' || merchant.status === 'approved';
 
@@ -180,6 +181,8 @@ function SuspendedOrders({ merchant, back }: { merchant: OnboardedMerchant; back
     {order && <form onSubmit={resolve} className="space-y-3 rounded-xl border bg-white p-4">
       <p className="font-semibold">{order.customerName} · {order.customerPhone}</p>
       <p className="text-sm">{[order.shippingAddress.street, order.shippingAddress.city, order.shippingAddress.pincode].filter(Boolean).join(', ')}</p>
+      {order.deliveryLocation && <a href={deliveryMapUrl(order.deliveryLocation)} target="_blank" rel="noreferrer"
+        className="text-sm font-semibold text-brand-700 underline">View delivery pin</a>}
       <ul className="space-y-1 text-sm">{order.items.map((item, index) => <li key={index}>
         {item.productName} · {item.cutLengthCm === undefined ? item.quantity + ' pcs' : cutMetres(item.cutLengthCm)}{item.rollLabel ? ' · ' + item.rollLabel : ''}
       </li>)}</ul>

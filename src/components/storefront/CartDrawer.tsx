@@ -1,6 +1,7 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { cartItemPhoto, cartLinePaise, cutMetres, hasSellerDelivery, selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
+import { cartItemPhoto, cartItemProblem, cartItemQuantityLimit, cartLinePaise, cutMetres, hasSellerDelivery,
+  selectionLabel, sellerIdOf, sellerNameOf } from '../../lib/marketplace';
 import type { CartItem } from '../../types';
 
 export function CartDrawer() {
@@ -36,7 +37,7 @@ export function CartDrawer() {
           {[...groups].map(([seller, items]) => {
             const name = sellerNameOf(items[0].product);
             const total = items.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
-            const hasUnavailableItems = items.some((item) => item.unavailable);
+            const hasUnavailableItems = items.some((item) => cartItemProblem(item, items));
             const hasDelivery = items.every((item) => hasSellerDelivery(item.product));
             return (
               <section key={seller} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -44,18 +45,20 @@ export function CartDrawer() {
                 <ul className="my-3 divide-y divide-slate-100">
                   {items.map((item) => {
                     const photo = cartItemPhoto(item);
+                    const problem = cartItemProblem(item, items);
+                    const limit = cartItemQuantityLimit(item, items);
                     return <li key={item.id} className="flex gap-3 py-3">
                       {photo && <img alt={[item.product.name, selectionLabel(item.selectedSize, item.selectedColor)].filter(Boolean).join(' · ')} src={photo} className="h-16 w-14 shrink-0 rounded-lg object-cover" />}
                       <div className="min-w-0 flex-1">
                         <p className="break-words text-sm font-semibold">{item.product.name}</p>
                         <p className="text-xs text-slate-600">{selectionLabel(item.selectedSize, item.selectedColor)}</p>
-                        {item.unavailable && <p className="text-xs font-semibold text-rose-700">Unavailable</p>}
+                        {problem && <p className="text-xs font-semibold text-rose-700">{problem}</p>}
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                           {item.cutLengthCm === undefined ? (
                             <div className="flex items-center gap-1 rounded-lg border border-slate-200">
                               <button type="button" className="p-2" aria-label="Decrease quantity" onClick={() => updateCartQuantity(item.id, item.quantity - 1)}><Minus className="h-3 w-3" /></button>
                               <span className="text-xs font-bold">{item.quantity}</span>
-                              <button type="button" className="p-2 disabled:opacity-40" aria-label="Increase quantity" disabled={item.quantity >= 20 || item.unavailable} onClick={() => updateCartQuantity(item.id, item.quantity + 1)}><Plus className="h-3 w-3" /></button>
+                              <button type="button" className="p-2 disabled:opacity-40" aria-label="Increase quantity" disabled={item.quantity >= limit || item.unavailable} onClick={() => updateCartQuantity(item.id, item.quantity + 1)}><Plus className="h-3 w-3" /></button>
                             </div>
                           ) : <span className="text-xs font-semibold">{cutMetres(item.cutLengthCm)} cut</span>}
                           <span className="text-sm font-bold">₹{(cartLinePaise(item) / 100).toLocaleString('en-IN')}</span>
@@ -66,7 +69,7 @@ export function CartDrawer() {
                     </li>;
                   })}
                 </ul>
-                {hasUnavailableItems && <p className="mb-2 text-sm text-rose-700">Remove unavailable items to check out with this seller.</p>}
+                {hasUnavailableItems && <p className="mb-2 text-sm text-rose-700">Review the quantities and remove unavailable items to continue.</p>}
                 {!hasDelivery && <p className="mb-2 text-sm text-slate-700">Online checkout opens when the seller enables delivery.</p>}
                 <button type="button" disabled={hasUnavailableItems || !hasDelivery} className="flex w-full items-center justify-between gap-2 rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => { setIsCartOpen(false); startSellerCheckout(seller); }}>

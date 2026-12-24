@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Heart, Star, ShoppingCart, Check, Eye, Sparkles } from 'lucide-react';
+import React from 'react';
+import { Heart, Star, Eye, Sparkles } from 'lucide-react';
 import { Product } from '../../types';
 import { sellerNameOf } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
@@ -9,22 +9,8 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { wishlist, toggleWishlist, addToCart, setSelectedProduct } = useShop();
+  const { wishlist, toggleWishlist, setSelectedProduct } = useShop();
   const isWishlisted = wishlist.includes(product.id);
-  const [selectedSize, setSelectedSize] = useState<string>(product.sizes[0] || 'Standard');
-  const [justAdded, setJustAdded] = useState(false);
-
-  const opensOptions = Boolean(product.inventory) || product.colors.length > 1 || product.sizes.length > 1;
-  const handleQuickAdd = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (opensOptions) {
-      setSelectedProduct(product);
-      return;
-    }
-    addToCart(product, selectedSize, product.colors[0]?.name || 'Standard', 1);
-    setJustAdded(true);
-    setTimeout(() => setJustAdded(false), 1800);
-  };
 
   return (
     <div
@@ -76,13 +62,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-rose-500 text-rose-500' : ''}`} />
         </button>
 
-        {/* Quick View Overlay on Hover */}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/80 via-slate-900/40 to-transparent p-3 translate-y-full group-hover:translate-y-0 transition-transform duration-300 flex items-center justify-center">
-          <span className="text-white text-xs font-semibold flex items-center gap-1.5 bg-brand-600/90 px-3 py-1.5 rounded-lg backdrop-blur-sm shadow">
-            <Eye className="w-3.5 h-3.5" />
-            Quick Inspect Details
-          </span>
-        </div>
       </div>
 
       {/* 2. Product Information Content */}
@@ -134,51 +113,28 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             </span>
           </div>
 
-          {/* Size Quick Select Chips */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 mb-2 scrollbar-none" onClick={(e) => e.stopPropagation()}>
-            <span className="text-[10px] font-medium text-slate-400 mr-1 shrink-0">Size:</span>
+          {product.sizes.length > 0 && <div className="flex items-center gap-1 overflow-x-auto pb-1 mb-2 scrollbar-none">
+            <span className="text-[10px] font-medium text-slate-600 mr-1 shrink-0">Sizes</span>
             {product.sizes.slice(0, 3).map((sz) => (
-              <button
-                key={sz}
-                onClick={() => setSelectedSize(sz)}
-                className={`text-[10px] px-1.5 py-0.5 rounded border transition-colors shrink-0 ${
-                  selectedSize === sz
-                    ? 'bg-brand-50 border-brand-500 text-brand-700 font-bold'
-                    : 'border-slate-200 text-slate-600 hover:border-slate-300'
-                }`}
-              >
+              <span key={sz} className="text-[10px] px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 shrink-0">
                 {sz.length > 8 ? sz.slice(0, 8) + '...' : sz}
-              </button>
+              </span>
             ))}
-          </div>
+          </div>}
+          {!product.inStock && <p className="mb-2 text-xs font-semibold text-slate-600">Sold out</p>}
         </div>
 
-        {/* Action Button: Quick Add to Cart */}
         <div className="pt-2 border-t border-slate-100">
           <button
-            onClick={handleQuickAdd}
-            disabled={!product.inStock}
-            className={`min-h-10 w-full rounded-xl px-1.5 py-2 text-xs font-bold sm:px-3 flex items-center justify-center gap-1.5 transition-all shadow-sm ${
-              !product.inStock
-                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                : justAdded
-                ? 'bg-emerald-600 text-white'
-                : 'bg-brand-50 hover:bg-brand-500 text-brand-700 hover:text-white border border-brand-200 hover:border-brand-500'
-            }`}
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setSelectedProduct(product);
+            }}
+            className="min-h-10 w-full rounded-xl px-1.5 py-2 text-xs font-bold sm:px-3 flex items-center justify-center gap-1.5 transition-all shadow-sm bg-brand-50 hover:bg-brand-500 text-brand-700 hover:text-white border border-brand-200 hover:border-brand-500"
           >
-            {justAdded ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Added to Cart!</span>
-              </>
-            ) : !product.inStock ? (
-              <span>Sold out</span>
-            ) : (
-              <>
-                {opensOptions ? <Eye className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
-                <span>{opensOptions ? 'View details' : 'Add to Cart'}</span>
-              </>
-            )}
+            <Eye className="w-3.5 h-3.5" />
+            <span>View details</span>
           </button>
         </div>
       </div>

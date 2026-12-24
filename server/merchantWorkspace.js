@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { editStock, publicStock, withStockSummary } from './stock.js';
 import { createVariantPhotos, decodePhoto, variantPhotoUrl, withVariantPhotoUrls } from './variantPhotos.js';
+import { checkDelivery, deliveryModeFor, readDeliveryLocation } from './delivery.js';
 
 export const PRIMARY_WORKSPACE = 'rupesh-vastralaya';
 export const isWorkspaceId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -51,13 +52,16 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
 
   async function publicProducts(workspace, fallbackName) {
     const [products, settingsDoc] = await Promise.all([readProducts(workspace), settings.doc(workspace).get()]);
-    const sellerName = settingsDoc.data()?.storeName?.trim() || fallbackName;
+    const store = settingsDoc.data();
+    const sellerName = store?.storeName?.trim() || fallbackName;
+    const deliveryMode = deliveryModeFor(store, workspace === PRIMARY_WORKSPACE);
     return products.filter((product) => isPublished(workspace, product)).map((product) => publicStock({
       ...withVariantPhotoUrls({
         ...product, images: (product.images ?? []).map((image, index) => publicImage(workspace, product, image, index)),
       }, workspace, { publicView: true }),
       sourceId: product.id, sellerId: workspace, sellerName,
-      deliveryPincodes: settingsDoc.data()?.deliveryPincodes ?? [],
+      deliveryMode,
+      deliveryPincodes: store?.deliveryPincodes ?? [],
       id: workspace === PRIMARY_WORKSPACE ? product.id : workspace + '.' + product.id,
       ...(workspace === PRIMARY_WORKSPACE ? {} : { isTrending: false, isDealOfTheDay: false, isStudioEnhanced: false }),
     }));
@@ -258,6 +262,11 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
         }
         updates.deliveryPincodes = [...new Set(pincodes)];
       }
+      if (Object.hasOwn(req.body, 'deliveryLocation')) {
+        const location = readDeliveryLocation(req.body.deliveryLocation);
+        if (!location) throw new HttpError(400, 'Enter a valid shop pin.');
+        updates.deliveryLocation = location;
+      }
       const ref = settings.doc(workspace);
       if (Object.keys(updates).length) await firestore.runTransaction(async (transaction) => {
         const guard = await requireActive(workspace, transaction);
@@ -293,5 +302,14 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     return product.images?.[0] ? publicImage(workspace, product, product.images[0], 0) : '';
   }
 
-  return { readProducts, publicProducts, publicPhoto, getVariantPhoto, orderImage, loadProduct, writeStock, mount, settings };
+  async function previewDelivery(workspace, input) {
+    if (!isWorkspaceId(workspace)) throw new HttpError(404, 'Seller not found.');
+    const location = readDeliveryLocation(input?.location);
+    if (input?.location !== undefined && !location) throw new HttpError(400, 'Enter a valid delivery pin.');
+    await requireActive(workspace, { get: (ref) => ref.get() });
+    const store = (await settings.doc(workspace).get()).data();
+    return checkDelivery(store, workspace === PRIMARY_WORKSPACE, { location, pincode: input?.pincode });
+  }
+
+  return { readProducts, publicProducts, publicPhoto, getVariantPhoto, orderImage, loadProduct, writeStock, mount, settings, previewDelivery };
 }

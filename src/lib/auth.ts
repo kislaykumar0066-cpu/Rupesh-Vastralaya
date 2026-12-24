@@ -8,7 +8,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import type { Customer, MerchantProductDraft, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
+import type { Customer, DeliveryCheck, DeliveryLocation, MerchantProductDraft, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
 import { auth, googleProvider } from './firebase';
 import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
 
@@ -307,6 +307,12 @@ export const authApi = {
     return apiRequest<{ products: Product[] }>('/api/catalog');
   },
 
+  checkSellerDelivery(seller: string, location: DeliveryLocation, signal: AbortSignal) {
+    return apiRequest<DeliveryCheck>('/api/catalog/' + encodeURIComponent(seller) + '/delivery', {
+      method: 'POST', body: JSON.stringify({ location }), signal,
+    });
+  },
+
   retryOrderSheets(id: string) {
     return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/sheets/retry', { method: 'POST' });
   },
@@ -315,6 +321,7 @@ export const authApi = {
     customerName: string;
     customerPhone: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
+    deliveryLocation?: DeliveryLocation;
     sellerId: string;
     items: Array<{ productId: string; quantity: number; selectedSize: string; selectedColor: string; cutLengthCm?: number }>;
     paymentMethod: string;

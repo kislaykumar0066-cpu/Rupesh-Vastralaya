@@ -48,6 +48,7 @@ import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor'
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
 import { authApi } from '../../lib/auth';
+import { deliveryMapUrl } from '../common/DeliveryPointPicker';
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -1614,6 +1615,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <span className="font-bold text-slate-800 block text-xs">Shipping Details</span>
                       <p className="text-slate-600">{o.shippingAddress.street}</p>
                       <p className="text-slate-600">{o.shippingAddress.city}, {o.shippingAddress.state} - {o.shippingAddress.pincode}</p>
+                      {o.deliveryLocation && <a href={deliveryMapUrl(o.deliveryLocation)} target="_blank" rel="noreferrer"
+                        className="mt-1 inline-block font-semibold text-brand-700 underline">View delivery pin</a>}
                       <div className="pt-2 border-t border-slate-100 flex justify-between font-bold text-slate-900 text-xs">
                         <span>Total Paid/Payable:</span>
                         <span className="text-brand-600">₹{o.totalAmount.toLocaleString('en-IN')}</span>

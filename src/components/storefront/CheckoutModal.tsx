@@ -1,5 +1,6 @@
-import { cartItemPhoto, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel, sellerNameOf } from '../../lib/marketplace';
-import React, { useState, useEffect } from 'react';
+import { cartItemPhoto, cartItemProblem, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel,
+  sellerDeliveryMode, sellerDeliversToPin, sellerNameOf } from '../../lib/marketplace';
+import React, { useState, useEffect, useId } from 'react';
 import { 
   X, 
   CheckCircle2, 
@@ -20,7 +21,23 @@ import {
   Edit2
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { authApi } from '../../lib/auth';
+import { ApiError, authApi } from '../../lib/auth';
+import { DeliveryPointPicker } from '../common/DeliveryPointPicker';
+import { DeliveryAvailability, useRadiusCheck } from './DeliveryAvailability';
+import type { Customer } from '../../types';
+
+function addressForm(customer: Customer | null) {
+  return {
+    name: customer?.name || '',
+    phone: customer?.phone ? customer.phone.replace(/\D/g, '').slice(-10) : '',
+    email: customer?.email || '',
+    street: customer?.street || '',
+    landmark: customer?.landmark || '',
+    city: customer?.city || 'Hajipur',
+    state: customer?.state || 'Bihar',
+    pincode: customer?.pincode || '',
+  };
+}
 
 export const CheckoutModal: React.FC = () => {
   const { 
@@ -28,6 +45,8 @@ export const CheckoutModal: React.FC = () => {
     setIsCheckoutOpen, 
     checkoutItems: cart,
     checkoutSellerId,
+    deliveryPoint,
+    setDeliveryPoint,
     placeOrder, 
     placedOrderSuccess, 
     setPlacedOrderSuccess,
@@ -38,66 +57,56 @@ export const CheckoutModal: React.FC = () => {
     showToast
   } = useShop();
 
-  const [formData, setFormData] = useState({
-    name: currentCustomer?.name || '',
-    phone: currentCustomer?.phone ? currentCustomer.phone.replace(/\D/g, '').slice(-10) : '',
-    email: currentCustomer?.email || '',
-    street: currentCustomer?.street || '',
-    landmark: currentCustomer?.landmark || '',
-    city: currentCustomer?.city || 'Hajipur',
-    state: currentCustomer?.state || 'Bihar',
-    pincode: currentCustomer?.pincode || '844102',
-  });
+  const [formData, setFormData] = useState(() => addressForm(currentCustomer));
 
   const [saveAddressOptIn, setSaveAddressOptIn] = useState(true);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
 
   const [couponCode, setCouponCode] = useState('HAJIPUR10');
   const [couponApplied, setCouponApplied] = useState(true);
 
-  // Sync if currentCustomer changes
+  const deliveryId = useId();
+  const product = cart[0]?.product;
+  const mode = product && sellerDeliveryMode(product);
+  const radiusCheck = useRadiusCheck(isCheckoutOpen && mode === 'radius' ? checkoutSellerId : undefined, deliveryPoint);
+
   useEffect(() => {
-    if (currentCustomer) {
-      setFormData((prev) => ({
-        ...prev,
-        name: currentCustomer.name || prev.name,
-        phone: currentCustomer.phone ? currentCustomer.phone.replace(/\D/g, '').slice(-10) : prev.phone,
-        email: currentCustomer.email || prev.email,
-        street: currentCustomer.street || prev.street,
-        landmark: currentCustomer.landmark || prev.landmark,
-        city: currentCustomer.city || prev.city,
-        state: currentCustomer.state || prev.state,
-        pincode: currentCustomer.pincode || prev.pincode,
-      }));
-    }
+    setFormData(addressForm(currentCustomer));
   }, [currentCustomer]);
+  useEffect(() => setSubmissionError(''), [isCheckoutOpen, checkoutSellerId]);
 
   if (!isCheckoutOpen && !placedOrderSuccess) return null;
 
   const cartTotal = cart.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
   const primaryShop = checkoutSellerId === PRIMARY_SHOP;
-  const seller = cart[0] ? sellerNameOf(cart[0].product) : 'Seller';
+  const seller = product ? sellerNameOf(product) : 'Seller';
   const discountAmount = primaryShop && couponApplied && cartTotal >= 2000 ? 200 : 0;
   const finalPayable = Math.max(0, cartTotal - discountAmount);
+  const validPin = /^\d{6}$/.test(formData.pincode);
+  const outsidePins = mode === 'pincode' && validPin && product && !sellerDeliversToPin(product, formData.pincode);
+  const deliveryBlocked = mode === 'unavailable' || outsidePins || (mode === 'radius' && radiusCheck.status !== 'eligible');
+  const stockBlocked = !cart.length || cart.some((item) => cartItemProblem(item, cart));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (isSubmittingOrder) return;
+    if (isSubmittingOrder || deliveryBlocked || stockBlocked) return;
 
     if (!/^[6-9]\d{9}$/.test(formData.phone)) {
-      showToast('Please enter a valid 10-digit mobile number.', 'warning');
+      setSubmissionError('Please enter a valid 10-digit mobile number.');
       return;
     }
     if (!formData.name.trim()) {
-      showToast('Please enter your full name.', 'warning');
+      setSubmissionError('Please enter your full name.');
       return;
     }
     if (!formData.street.trim()) {
-      showToast('Please enter your delivery street address / house no.', 'warning');
+      setSubmissionError('Please enter your delivery street address / house no.');
       return;
     }
 
+    setSubmissionError('');
     setIsSubmittingOrder(true);
 
     try {
@@ -112,6 +121,7 @@ export const CheckoutModal: React.FC = () => {
         customerName: formData.name.trim(),
         customerPhone: formData.phone.trim(),
         address,
+        ...(mode === 'radius' && deliveryPoint ? { deliveryLocation: deliveryPoint } : {}),
         paymentMethod: 'Cash on Delivery (Pay when delivered)',
         couponCode: primaryShop && couponApplied ? couponCode.trim() : '',
         expectedTotalPaise: Math.round(finalPayable * 100),
@@ -122,7 +132,8 @@ export const CheckoutModal: React.FC = () => {
         });
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Order could not be saved.', 'warning');
+      setSubmissionError(err instanceof Error ? err.message : 'Order could not be saved.');
+      if (mode === 'radius' && err instanceof ApiError && err.status === 409) radiusCheck.retry();
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -235,7 +246,7 @@ export const CheckoutModal: React.FC = () => {
             <ShoppingBag className="w-5 h-5 text-gold-300" />
             <div>
               <h2 className="text-base sm:text-lg font-bold">Express Checkout &amp; Delivery</h2>
-              <p className="text-xs text-brand-100">Rupesh Vastralaya &bull; Shubhai Chowk, Hajipur</p>
+              <p className="text-xs text-brand-100">{seller}</p>
             </div>
           </div>
           <button
@@ -248,7 +259,8 @@ export const CheckoutModal: React.FC = () => {
         </div>
 
         {/* Checkout Form & Order Summary */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
+        <form onSubmit={handleSubmit} onChange={() => setSubmissionError('')}
+          className="p-4 sm:p-6 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
           
           {/* Left Column: Shipping Address & Payment Selection */}
           <div className="lg:col-span-7 space-y-4">
@@ -368,24 +380,29 @@ export const CheckoutModal: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    <label htmlFor={deliveryId + '-state'} className="text-[11px] font-bold text-slate-700 block mb-1">
                       State
                     </label>
                     <input
                       type="text"
-                      readOnly
+                      id={deliveryId + '-state'}
+                      required
                       value={formData.state}
-                      className="w-full px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-600 font-medium cursor-not-allowed"
+                      onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    <label htmlFor={deliveryId + '-pin'} className="text-[11px] font-bold text-slate-700 block mb-1">
                       PIN Code *
                     </label>
                     <input
                       type="text"
+                      id={deliveryId + '-pin'}
+                      inputMode="numeric"
                       required
+                      pattern="[0-9]{6}"
                       maxLength={6}
                       placeholder="844102"
                       value={formData.pincode}
@@ -408,6 +425,19 @@ export const CheckoutModal: React.FC = () => {
                   </div>
                 </div>
               </div>
+            {mode === 'radius' && (
+              <section aria-label="Delivery address map pin" className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <h3 className="text-xs font-bold text-slate-900">Delivery address map pin</h3>
+                <p className="text-xs text-slate-700">Delivery is available within 10 km in a straight line. Check that this pin matches the address above. The seller receives the pin with your order.</p>
+                <DeliveryPointPicker value={deliveryPoint} disabled={isSubmittingOrder} onChange={(point) => {
+                  setSubmissionError('');
+                  setDeliveryPoint(point);
+                }} />
+                <DeliveryAvailability {...radiusCheck} />
+              </section>
+            )}
+            {outsidePins && <p role="status" className="text-xs font-semibold text-rose-700">This seller does not deliver to {formData.pincode}. Enter a different delivery address.</p>}
+            {mode === 'unavailable' && <p role="status" className="text-xs font-semibold text-rose-700">This seller has not enabled online delivery.</p>}
             {/* Payment Method Selector */}
             <div className="pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2 pb-2 text-sm font-bold text-slate-900">
@@ -498,9 +528,11 @@ export const CheckoutModal: React.FC = () => {
 
             {/* Submit Place Order Button */}
             <div className="space-y-2 pt-2">
+              {stockBlocked && <p role="status" className="text-xs font-semibold text-rose-700">Return to the cart or product details to review available items and quantities.</p>}
+              {submissionError && <p role="alert" className="text-xs font-semibold text-rose-700">{submissionError}</p>}
               <button
                 type="submit"
-                disabled={isSubmittingOrder || !cart.length || cart.some((item) => item.unavailable)}
+                disabled={isSubmittingOrder || stockBlocked || deliveryBlocked}
                 className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 text-sm cursor-pointer disabled:bg-slate-400"
               >
                 {isSubmittingOrder ? (
@@ -518,7 +550,7 @@ export const CheckoutModal: React.FC = () => {
 
               <div className="flex items-center justify-center gap-1.5 text-[10px] text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Pay on delivery. Delivery PIN codes depend on the seller.</span>
+                <span>Pay on delivery.</span>
               </div>
             </div>
 

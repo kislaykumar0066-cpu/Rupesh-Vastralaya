@@ -1,10 +1,15 @@
-import type { CartItem, Order, OrderAction, Product, VariantStock } from '../types';
+import type { CartItem, DeliveryMode, Order, OrderAction, Product, VariantStock } from '../types';
 
 export const PRIMARY_SHOP = 'rupesh-vastralaya';
 export const sellerIdOf = (product: Product) => product.sellerId || PRIMARY_SHOP;
 export const sellerNameOf = (product: Product) => product.sellerName || 'Rupesh Vastralaya';
-export const hasSellerDelivery = (product: Product) =>
-  sellerIdOf(product) === PRIMARY_SHOP || Boolean(product.deliveryPincodes?.length);
+export function sellerDeliveryMode(product: Product): DeliveryMode {
+  return product.deliveryMode ?? (sellerIdOf(product) === PRIMARY_SHOP || product.deliveryPincodes?.length ? 'pincode' : 'unavailable');
+}
+
+export const hasSellerDelivery = (product: Product) => sellerDeliveryMode(product) !== 'unavailable';
+export const sellerDeliversToPin = (product: Product, pin: string) =>
+  product.deliveryPincodes?.length ? product.deliveryPincodes.includes(pin) : sellerIdOf(product) === PRIMARY_SHOP;
 
 function normalizeSearch(text: string) {
   return text.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase()
@@ -40,6 +45,52 @@ export function variantForSelection(product: Product, size: string, color: strin
   if (product.inventory?.kind !== 'variants') return;
   return product.inventory.variants.find((row) =>
     row.size === (product.sizes.length ? size : '') && row.color === (product.colors.length ? color : ''));
+}
+
+export function orderQuantityLimit(product: Product, size: string, color: string) {
+  if (!product.inStock || product.inventory?.kind === 'fabric') return 0;
+  if (product.inventory?.kind === 'variants') {
+    return Math.min(20, variantForSelection(product, size, color)?.available ?? 0);
+  }
+  if ((product.sizes.length && !product.sizes.includes(size)) ||
+    (product.colors.length && !product.colors.some((option) => option.name === color))) return 0;
+  return Math.min(20, Math.max(0, product.stockCount));
+}
+
+export function longestFabricCut(product: Product, color: string) {
+  const inventory = product.inventory;
+  if (inventory?.kind !== 'fabric') return 0;
+  const stockColor = product.colors.length ? color : '';
+  return inventory.limits?.find((entry) => entry.color === stockColor)?.maxCm ??
+    Math.max(0, ...(inventory.rolls ?? []).filter((roll) => roll.color === stockColor).map((roll) => roll.availableCm));
+}
+
+export function canOrderCut(product: Product, color: string, lengthCm: number) {
+  const inventory = product.inventory;
+  return product.inStock && inventory?.kind === 'fabric' && Number.isSafeInteger(lengthCm) &&
+    lengthCm >= inventory.minCutCm && lengthCm <= longestFabricCut(product, color) &&
+    (lengthCm - inventory.minCutCm) % inventory.stepCm === 0;
+}
+
+export function cartItemQuantityLimit(item: CartItem, items: CartItem[]) {
+  const { product, selectedSize, selectedColor } = item;
+  const limit = orderQuantityLimit(product, selectedSize, selectedColor);
+  if (product.inventory || !limit) return limit;
+  const otherQuantity = items.reduce((quantity, line) =>
+    line.id !== item.id && line.product.id === product.id && !line.unavailable
+      ? quantity + line.quantity : quantity, 0);
+  return Math.max(0, Math.min(limit, product.stockCount - otherQuantity));
+}
+
+export function cartItemProblem(item: CartItem, items: CartItem[]) {
+  if (item.unavailable) return 'This item is no longer available.';
+  if (item.cutLengthCm !== undefined) {
+    return canOrderCut(item.product, item.selectedColor, item.cutLengthCm) ? '' : 'This fabric cut is no longer available.';
+  }
+  if (!orderQuantityLimit(item.product, item.selectedSize, item.selectedColor)) return 'This option is sold out or no longer listed.';
+  const limit = cartItemQuantityLimit(item, items);
+  if (item.quantity <= limit) return '';
+  return limit ? `Reduce the quantity to ${limit} or fewer.` : 'Reduce the other quantities for this item or remove this line.';
 }
 
 export function variantGallery(product: Product, variant?: VariantStock): string[] {

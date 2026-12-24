@@ -99,6 +99,7 @@ export function createApp({
   };
   const authLimiter = rateLimit({ ...rateLimitOptions, windowMs: 15 * 60 * 1000, limit: 12 });
   const orderLimiter = rateLimit({ ...rateLimitOptions, windowMs: 60 * 60 * 1000, limit: 30 });
+  const deliveryLimiter = rateLimit({ ...rateLimitOptions, windowMs: 15 * 60 * 1000, limit: 60 });
 
   class HttpError extends Error {
     constructor(status, message, code) { super(message); this.status = status; this.code = code; }
@@ -408,6 +409,7 @@ export function createApp({
       customerPhone: row.customer_phone || '',
       customerEmail: row.customer_email || '',
       shippingAddress: address,
+      ...(includePickingDetails && row.delivery_location ? { deliveryLocation: row.delivery_location } : {}),
       items: includePickingDetails ? items : items.map(({ stockRowId, rollLabel, ...item }) => item),
       sellerId: workspaceOfRecord(row),
       cutState: row.cut_state || null,
@@ -507,6 +509,11 @@ export function createApp({
     const products = (await Promise.all([...unique.values()].map((seller) =>
       merchantWorkspace.publicProducts(seller.id, seller.id === PRIMARY_WORKSPACE ? primary.name : 'Marketplace seller')))).flat();
     res.set('Cache-Control', 'no-store').json({ products });
+  });
+  app.post('/api/catalog/:seller/delivery', deliveryLimiter, async (req, res) => {
+    const workspace = req.params.seller;
+    if (workspace !== PRIMARY_WORKSPACE && !marketplaceEnabled) throw new HttpError(404, 'Seller not found.');
+    res.json(await merchantWorkspace.previewDelivery(workspace, req.body));
   });
   app.get(['/api/catalog/:seller/:product/photos/:index', '/api/catalog/:seller/:product/variant-photos/:photoId'], async (req, res) => {
     const workspace = req.params.seller;

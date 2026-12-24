@@ -4,6 +4,7 @@ import {
   Order, 
   Customer, 
   CartItem, 
+  DeliveryLocation,
   MerchantProductDraft,
   MerchantProductEdit,
   OrderAction,
@@ -13,7 +14,7 @@ import {
   DEFAULT_STORE_SETTINGS
 } from '../types';
 import { ApiError, AuthSession, authApi } from '../lib/auth';
-import { cartLinePaise, PRIMARY_SHOP, sellerIdOf } from '../lib/marketplace';
+import { cartItemProblem, cartItemQuantityLimit, cartLinePaise, PRIMARY_SHOP, sellerIdOf } from '../lib/marketplace';
 
 export type MainView = 'storefront' | 'shop' | 'dashboard' | 'packages';
 export type DashboardTab = 'overview' | 'products' | 'orders' | 'inventory' | 'customers' | 'reports' | 'settings';
@@ -34,6 +35,7 @@ export type CategoryNavFilter =
   | 'Festive Boys & Girls';
 
 type BuyNowSelection = Pick<CartItem, 'selectedSize' | 'selectedColor' | 'cutLengthCm'> & { productId: string };
+type CartAddition = { added: boolean; message: string };
 
 interface ShopContextType {
   // Authentication state is restored from the server-owned HttpOnly session.
@@ -78,7 +80,7 @@ interface ShopContextType {
   cart: CartItem[];
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
-  addToCart: (product: Product, size: string, color: string, quantity?: number, cutLengthCm?: number) => void;
+  addToCart: (product: Product, size: string, color: string, quantity?: number, cutLengthCm?: number) => CartAddition;
   removeFromCart: (cartItemId: string) => void;
   updateCartQuantity: (cartItemId: string, quantity: number) => void;
   clearCart: () => void;
@@ -90,6 +92,8 @@ interface ShopContextType {
   setIsCheckoutOpen: (open: boolean) => void;
   checkoutSellerId: string;
   checkoutItems: CartItem[];
+  deliveryPoint: DeliveryLocation | null;
+  setDeliveryPoint: (point: DeliveryLocation | null) => void;
   startSellerCheckout: (seller: string, selection?: BuyNowSelection) => void;
   placedOrderSuccess: Order | null;
   setPlacedOrderSuccess: (order: Order | null) => void;
@@ -97,6 +101,7 @@ interface ShopContextType {
     customerName: string;
     customerPhone: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
+    deliveryLocation?: DeliveryLocation;
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
@@ -146,6 +151,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const [merchantProducts, setMerchantProducts] = useState<Product[]>([]);
   const [merchantSettings, setMerchantSettings] = useState<Partial<StoreSettings>>({});
   const [currentCustomer, setCurrentCustomer] = useState<Customer | null>(null);
+  const [deliveryPoint, setDeliveryPoint] = useState<DeliveryLocation | null>(null);
   const [pendingAuthAction, setPendingAuthAction] = useState<'checkout' | 'account' | null>(() => {
     if (merchantOnly) return null;
     try { return sessionStorage.getItem('rv_pending_auth_action') as 'checkout' | 'account' | null; } catch { return null; }
@@ -200,6 +206,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   };
 
   const completeAuth = (session: AuthSession, resumePending = true) => {
+    if (authEmail && authEmail !== session.user.email) setDeliveryPoint(null);
     setMerchantWorkspace(session.workspace ?? null);
     setAuthRole(session.role);
     setAuthEmail(session.user.email);
@@ -223,6 +230,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
       setAuthRole(null);
       setAuthEmail(null);
       setCurrentCustomer(null);
+      setDeliveryPoint(null);
       setMerchantWorkspace(null);
       setMerchantProducts([]);
       setMerchantSettings({});
@@ -510,30 +518,29 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const cartTotal = cart.reduce((sum, item) => sum + cartLinePaise(item), 0) / 100;
   const cartItemCount = cart.reduce((count, item) => count + item.quantity, 0);
 
-  const addToCart = (product: Product, size: string, color: string, quantity = 1, cutLengthCm?: number) => {
-    setCart((prev) => {
-      const existingIndex = cutLengthCm !== undefined ? -1 : prev.findIndex(
-        (item) => item.product.id === product.id && item.selectedSize === size && item.selectedColor === color
-      );
-
-      if (existingIndex > -1) {
-        return prev.map((item, index) => index === existingIndex ? { ...item, quantity: item.quantity + quantity } : item);
-      } else {
-        return [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            product,
-            selectedSize: size,
-            selectedColor: color,
-            quantity,
-            cutLengthCm,
-          },
-        ];
-      }
+  const addToCart = (product: Product, size: string, color: string, quantity = 1, cutLengthCm?: number): CartAddition => {
+    const selectedSize = product.sizes.length ? size : 'Standard';
+    const selectedColor = product.colors.length ? color : 'Standard';
+    const candidate = { id: crypto.randomUUID(), product, selectedSize, selectedColor, quantity, cutLengthCm };
+    const merge = (items: CartItem[]) => {
+      const existing = cutLengthCm === undefined ? items.find((item) =>
+        item.cutLengthCm === undefined && item.product.id === product.id &&
+        item.selectedSize === selectedSize && item.selectedColor === selectedColor) : undefined;
+      return existing ? { ...candidate, id: existing.id, quantity: existing.quantity + quantity } : candidate;
+    };
+    const item = merge(cart);
+    const problem = cartItemProblem(item, cart);
+    if (problem) {
+      const reachedLimit = item.id !== candidate.id && !cartItemProblem({ ...item, quantity: item.quantity - quantity }, cart);
+      return { added: false, message: reachedLimit ? 'Your cart has reached the quantity limit for this option.' : problem };
+    }
+    setCart((previous) => {
+      const item = merge(previous);
+      if (cartItemProblem(item, previous)) return previous;
+      return item.id === candidate.id ? [...previous, item] :
+        previous.map((line) => line.id === item.id ? item : line);
     });
-
-    showToast(`Added "${product.name.slice(0, 28)}..." to your cart!`, 'success');
+    return { added: true, message: 'Added to your cart.' };
   };
 
   const removeFromCart = (cartItemId: string) => {
@@ -546,9 +553,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
       removeFromCart(cartItemId);
       return;
     }
-    setCart((prev) =>
-      prev.map((item) => (item.id === cartItemId && item.cutLengthCm === undefined ? { ...item, quantity: Math.min(20, quantity) } : item))
-    );
+    setCart((previous) => previous.map((item) => {
+      if (item.id !== cartItemId || item.cutLengthCm !== undefined) return item;
+      if (quantity > item.quantity && (item.unavailable || quantity > cartItemQuantityLimit(item, previous))) return item;
+      return { ...item, quantity };
+    }));
   };
 
   const clearCart = () => {
@@ -649,13 +658,16 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     customerName: string;
     customerPhone: string;
     address: { street: string; landmark: string; city: string; state: string; pincode: string };
+    deliveryLocation?: DeliveryLocation;
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
   }): Promise<Order> => {
     if (authStatus !== 'authenticated' || authRole !== 'customer') throw new Error('Sign in as a customer before placing an order.');
     const selected = checkoutItems;
-    if (!selected.length || selected.some((item) => item.unavailable)) throw new Error('Review unavailable items in this seller group.');
+    if (!selected.length || selected.some((item) => cartItemProblem(item, selected))) {
+      throw new Error('Review the available options and quantities before placing this order.');
+    }
     const result = await authApi.placeOrder({
       ...orderInfo, sellerId: checkoutSellerId,
       items: selected.map((item) => ({
@@ -736,6 +748,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         setIsCheckoutOpen,
         checkoutSellerId,
         checkoutItems,
+        deliveryPoint,
+        setDeliveryPoint,
         startSellerCheckout,
         placedOrderSuccess,
         setPlacedOrderSuccess,

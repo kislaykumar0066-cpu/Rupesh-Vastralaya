@@ -9,7 +9,7 @@ import {
   Phone, 
   Truck, 
   Trash2,
-  ShoppingCart,
+  Eye,
   FileText,
   CheckCircle2,
   Check,
@@ -60,7 +60,7 @@ export const CustomerAccountModal: React.FC = () => {
     wishlist, 
     products, 
     toggleWishlist, 
-    addToCart,
+    setSelectedProduct,
     setActiveInvoiceOrder,
     currentCustomer,
     logout,
@@ -422,11 +422,15 @@ export const CustomerAccountModal: React.FC = () => {
                             <p className="text-brand-600 font-black mt-0.5">₹{p.price.toLocaleString('en-IN')}</p>
                             <div className="flex gap-2 mt-2">
                               <button
-                                onClick={() => addToCart(p, p.sizes[0], p.colors[0]?.name || 'Standard')}
+                                type="button"
+                                onClick={() => {
+                                  setIsAccountOpen(false);
+                                  setSelectedProduct(p);
+                                }}
                                 className="px-2 py-1 bg-brand-500 text-white rounded font-bold text-[10px] flex items-center gap-1"
                               >
-                                <ShoppingCart className="w-3 h-3" />
-                                <span>Move to Cart</span>
+                                <Eye className="w-3 h-3" />
+                                <span>View details</span>
                               </button>
                               <button
                                 onClick={() => toggleWishlist(p.id)}

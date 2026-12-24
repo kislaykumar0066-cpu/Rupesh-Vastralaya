@@ -1,5 +1,10 @@
 export type ProductCategory = 'Ladies Wear' | 'Gents Wear' | 'Kids Wear';
 
+export interface DeliveryLocation { latitude: number; longitude: number }
+export type DeliveryMode = 'radius' | 'pincode' | 'unavailable';
+export type DeliveryStatus = 'eligible' | 'needs-location' | 'outside-radius' | 'needs-pincode' | 'outside-pincode' | 'unavailable';
+export interface DeliveryCheck { mode: DeliveryMode; status: DeliveryStatus }
+
 export interface VariantStock { id: string; size: string; color: string; available: number; photoIds?: string[] }
 export interface VariantPhotoUpload { id: string; dataUrl: string }
 export interface FabricRoll { id: string; label: string; color: string; availableCm: number }
@@ -19,6 +24,7 @@ export interface Product {
   sellerId?: string;
   sellerName?: string;
   deliveryPincodes?: string[];
+  deliveryMode?: DeliveryMode;
   publication?: 'draft' | 'published';
   publishedAt?: string;
   stockRevision?: number;
@@ -109,6 +115,7 @@ export interface Order {
     state: string;
     pincode: string;
   };
+  deliveryLocation?: DeliveryLocation;
   items: OrderItem[];
   totalAmount: number;
   discountAmount: number;
@@ -174,6 +181,7 @@ export interface ShopkeeperSubscription {
 
 export interface StoreSettings {
   deliveryPincodes?: string[];
+  deliveryLocation?: DeliveryLocation;
   storeName: string;
   email: string;
   mobile: string;

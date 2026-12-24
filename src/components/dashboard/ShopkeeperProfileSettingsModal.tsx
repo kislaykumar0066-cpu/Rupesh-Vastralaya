@@ -18,6 +18,7 @@ import { useShop } from '../../context/ShopContext';
 import { BusinessPackages } from '../packages/BusinessPackages';
 import { findStoreAddress, type MapLookupStatus, type StoreAddressSuggestion } from '../../lib/storeLocation';
 import { BiharPostalAreaPicker, type BiharPostalArea } from './BiharPostalAreaPicker';
+import { DeliveryPointPicker } from '../common/DeliveryPointPicker';
 
 const mapLookupMessage: Record<MapLookupStatus, string> = {
   'no-address': 'returned no address',
@@ -52,6 +53,9 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
   const [storeForm, setStoreForm] = useState({ storeName, email, mobile, gstNumber, address, city, state, pincode });
   const savedDeliveryPincodes = (storeSettings.deliveryPincodes ?? []).join(', ');
   const [deliveryPincodesInput, setDeliveryPincodesInput] = useState(savedDeliveryPincodes);
+  const savedShopPin = storeSettings.deliveryLocation ?? null;
+  const [shopPin, setShopPin] = useState(savedShopPin);
+  const pinChanged = shopPin && (shopPin.latitude !== savedShopPin?.latitude || shopPin.longitude !== savedShopPin?.longitude);
 
   useEffect(() => {
     setStoreForm({ storeName, email, mobile, gstNumber, address, city, state, pincode });
@@ -60,6 +64,10 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
   useEffect(() => {
     setDeliveryPincodesInput(savedDeliveryPincodes);
   }, [savedDeliveryPincodes, isAdminSettingsModalOpen]);
+
+  useEffect(() => {
+    setShopPin(savedShopPin);
+  }, [savedShopPin, isAdminSettingsModalOpen]);
 
   useEffect(() => {
     setLocationLookup(null);
@@ -169,10 +177,20 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
     }
   }
 
+  async function saveShopPin() {
+    if (isSaving || !shopPin || !pinChanged) return;
+    setIsSaving(true);
+    try {
+      await updateStoreSettings({ deliveryLocation: shopPin });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
-    const deliveryPincodes = readDeliveryPincodes();
+    const deliveryPincodes = savedShopPin ? storeSettings.deliveryPincodes ?? [] : readDeliveryPincodes();
     if (!deliveryPincodes) return;
     const cleanMobile = storeForm.mobile.replace(/\D/g, '').slice(-10);
     if (cleanMobile.length !== 10) {
@@ -277,6 +295,21 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
           {activeTab === 'store' && (
             <form onSubmit={handleSaveStoreSettings} className="space-y-4">
               <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+                <h3 className="text-sm font-bold text-slate-800">Shop location for delivery</h3>
+                <p className="text-xs text-slate-700">Save the pin at your shop to offer cash on delivery within 10 km in a straight line.</p>
+                <DeliveryPointPicker value={shopPin} onChange={setShopPin} disabled={isSaving} locateLabel="Use current location for shop pin" />
+                <p role="status" className="text-xs text-slate-600">
+                  {savedShopPin
+                    ? 'The 10 km delivery area is active. Save a new pin to update the area.'
+                    : 'Your current delivery rules apply until you save the shop pin.'}
+                </p>
+                <button type="button" disabled={isSaving || !pinChanged}
+                  onClick={() => void saveShopPin()}
+                  className="min-h-10 rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white enabled:hover:bg-brand-800 disabled:opacity-50">
+                  Save shop pin
+                </button>
+              </div>
+              {!savedShopPin && <div className="space-y-2 rounded-xl border border-slate-200 p-3">
                 <label className="block text-sm font-bold text-slate-800">Delivery PIN codes
                   <input value={deliveryPincodesInput} onChange={(e) => setDeliveryPincodesInput(e.target.value)}
                     aria-describedby={locationId + '-delivery-help'} placeholder="844102, 844101"
@@ -290,7 +323,7 @@ export const ShopkeeperProfileSettingsModal: React.FC<{ merchantOnly?: boolean }
                   className="min-h-10 rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white enabled:hover:bg-brand-800 disabled:opacity-50">
                   Save delivery PIN codes
                 </button>
-              </div>
+              </div>}
               <div className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-brand-900 text-xs flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <p>
