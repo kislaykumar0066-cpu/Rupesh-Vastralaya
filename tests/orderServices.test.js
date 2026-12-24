@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createMerchantWorkspace, PRIMARY_WORKSPACE } from '../server/merchantWorkspace.js';
-import { COD, createOrderService } from '../server/orderService.js';
+import { COD, createOrderService, isVisibleOrder } from '../server/orderService.js';
 import { createOrderSheetExport } from '../server/orderSheetExport.js';
 
 class HttpError extends Error {
@@ -34,9 +34,10 @@ function firestoreFixture() {
             async delete() { docs.delete(id); },
           };
         },
-        where(_field, _operator, value) {
+        where(field, _operator, value) {
           return { get: async () => ({
-            docs: [...docs.values()].filter((row) => row.workspace_id === value).map((row) => ({ data: () => structuredClone(row) })),
+            docs: [...docs.entries()].filter(([, row]) => row[field] === value)
+              .map(([id, row]) => ({ id, data: () => structuredClone(row) })),
           }) };
         },
       };
@@ -116,6 +117,62 @@ test('retries are scoped to the buyer and do not reserve more stock', async () =
   await assert.rejects(orders.placeOrder({ ...request, input: checkout({ customerName: 'Changed' }) }),
     { status: 409, code: 'CHECKOUT_ALREADY_PLACED' });
   assert.equal((await orders.findCheckout(user.uid, key)).id, repeated[0].order.id);
+});
+
+test('identical open checkouts from separate sessions require a deliberate repeat', async () => {
+  const { orders, stock, firestore } = setup({ stockCount: 4 });
+  const input = checkout();
+  const original = await orders.placeOrder({ user, key: randomUUID(), input });
+  // An older order can predate the record used to serialize matching checkouts.
+  const matchRecords = await firestore.collection('checkout_matches').where('order_id', '==', original.order.id).get();
+  await firestore.collection('checkout_matches').doc(matchRecords.docs[0].id).delete();
+  await assert.rejects(orders.placeOrder({ user, key: randomUUID(), input }), {
+    status: 409, code: 'MATCHING_OPEN_ORDER', orderNumber: original.order.order_number,
+  });
+  assert.equal(await stock(), 3);
+  const repeat = { ...input, repeatOf: original.order.order_number };
+  const competing = await Promise.allSettled([
+    orders.placeOrder({ user, key: randomUUID(), input: repeat }),
+    orders.placeOrder({ user, key: randomUUID(), input: repeat }),
+  ]);
+  assert.equal(competing.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(competing.find((result) => result.status === 'rejected').reason.code, 'MATCHING_OPEN_ORDER');
+  assert.equal(await stock(), 2);
+  await orders.placeOrder({ user: { ...user, uid: 'different-buyer' }, key: randomUUID(), input });
+  assert.equal(await stock(), 1);
+});
+
+test('voiding an unwanted order preserves an audit record and restores stock once', async () => {
+  const { orders, stock, firestore } = setup();
+  const key = randomUUID();
+  const input = checkout();
+  const { order: unwanted } = await orders.placeOrder({ user, key, input });
+  const retainedInput = checkout({ items: [{ ...input.items[0], selectedColor: 'Green' }] });
+  const { order: retained } = await orders.placeOrder({ user, key: randomUUID(), input: retainedInput });
+  await orders.updateStatus(retained.id, 'Packed', PRIMARY_WORKSPACE);
+  assert.equal(await stock(), 1);
+
+  const correction = { uid: user.uid, orderNumber: unwanted.order_number, reason: 'Customer confirmed this was unintended.' };
+  await assert.rejects(orders.voidUnfulfilledOrder(unwanted.id, PRIMARY_WORKSPACE, { ...correction, uid: 'other' }), { status: 409 });
+  await Promise.all([
+    orders.voidUnfulfilledOrder(unwanted.id, PRIMARY_WORKSPACE, correction),
+    orders.voidUnfulfilledOrder(unwanted.id, PRIMARY_WORKSPACE, correction),
+  ]);
+  assert.equal(await stock(), 2);
+  const stored = (await firestore.collection('orders').doc(unwanted.id).get()).data();
+  assert.equal(stored.order_status, 'Cancelled');
+  assert.equal(stored.voided_previous_status, 'Order Placed');
+  assert.equal(stored.void_reason, correction.reason);
+  assert.equal(stored.stock_state, 'released');
+  assert.equal(stored.receipt.number, unwanted.order_number);
+  await assert.rejects(orders.findCheckout(user.uid, key), { status: 404 });
+  await assert.rejects(orders.placeOrder({ user, key, input }), { status: 409, code: 'CHECKOUT_VOIDED' });
+  await assert.rejects(orders.updateStatus(unwanted.id, 'Packed', PRIMARY_WORKSPACE), { status: 404 });
+  const sameBuyer = await firestore.collection('orders').where('firebase_uid', '==', user.uid).get();
+  assert.deepEqual(sameBuyer.docs.map((doc) => doc.data()).filter(isVisibleOrder).map((order) => [order.order_number, order.order_status]),
+    [[retained.order_number, 'Packed']]);
+  const replacement = await orders.placeOrder({ user, key: randomUUID(), input });
+  assert.equal(replacement.created, true);
 });
 
 test('stock is shared between variants, and a cancellation releases it only once', async () => {

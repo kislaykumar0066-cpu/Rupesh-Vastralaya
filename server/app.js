@@ -9,7 +9,7 @@ import { createFirebaseAdmin } from './firebaseAdmin.js';
 import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
 import { createMerchantOnboarding } from './merchantOnboarding.js';
 import { createNativeMerchantAuth } from './nativeMerchantAuth.js';
-import { createOrderService } from './orderService.js';
+import { createOrderService, isVisibleOrder } from './orderService.js';
 import { createOrderSheetExport } from './orderSheetExport.js';
 import starterProducts from './starterCatalog.json' with { type: 'json' };
 
@@ -166,6 +166,7 @@ export function createApp({
     const snapshot = await (workspace === PRIMARY_WORKSPACE ? collection : collection.where('workspace_id', '==', workspace)).get();
     return snapshotRows(snapshot).filter((record) => workspaceOfRecord(record) === workspace);
   };
+  const ordersForWorkspace = async (workspace) => (await rowsForWorkspace(ordersCollection, workspace)).filter(isVisibleOrder);
   const originAllowed = (req) => {
     const origin = req.get('origin');
     return Boolean(origin && allowedOrigins.has(origin.replace(/\/$/, '')));
@@ -435,7 +436,7 @@ export function createApp({
     const hasOtherProfile = customers.some((doc) => doc.data().firebase_uid && doc.data().firebase_uid !== user.uid);
     if (customers.some((doc) => doc.data().ownership_review_required) || hasOtherProfile) return;
 
-    const canLink = (record) => record && !record.firebase_uid && record.imported_from === 'supabase' &&
+    const canLink = (record) => isVisibleOrder(record) && !record.firebase_uid && record.imported_from === 'supabase' &&
       !record.ownership_review_required && record.legacy_verified_owner_email === email;
     const claim = (doc) => firestore.runTransaction(async (transaction) => {
       const record = (await transaction.get(doc.ref)).data();
@@ -457,7 +458,8 @@ export function createApp({
   };
   const getOrdersForUser = async (user) => {
     await linkVerifiedLegacyRecords(user);
-    return sortNewest(snapshotRows(await ordersCollection.where('firebase_uid', '==', user.uid).get())).map((row) => mapOrder(row));
+    const orders = snapshotRows(await ordersCollection.where('firebase_uid', '==', user.uid).get()).filter(isVisibleOrder);
+    return sortNewest(orders).map((row) => mapOrder(row));
   };
   const findOrCreateCustomerDoc = async (user) => {
     const matches = await recordsForUser(customersCollection, user.uid);
@@ -637,7 +639,7 @@ export function createApp({
   app.get('/api/orders', requireMerchantAuth, async (req, res, next) => {
     try {
       if (req.auth.role === 'admin') {
-        return res.json({ orders: sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace)).map((row) => mapOrder(row, true)) });
+        return res.json({ orders: sortNewest(await ordersForWorkspace(req.auth.workspace)).map((row) => mapOrder(row, true)) });
       }
       if (req.auth.role !== 'customer') throw new HttpError(403, 'Order access requires a customer or merchant account.');
       res.json({ orders: await getOrdersForUser(req.auth.user) });
@@ -650,7 +652,7 @@ export function createApp({
         const customers = sortNewest(await rowsForWorkspace(customersCollection, PRIMARY_WORKSPACE)).map(mapCustomer);
         return res.json({ customers });
       }
-      const rows = sortNewest(await rowsForWorkspace(ordersCollection, req.auth.workspace));
+      const rows = sortNewest(await ordersForWorkspace(req.auth.workspace));
       const customers = new Map();
       for (const row of rows) {
         if (!row.firebase_uid) continue;
@@ -699,7 +701,7 @@ export function createApp({
 
   app.get('/api/platform/merchants/:merchantId/orders', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {
     const workspace = await merchantOnboarding.requireSuspended(req.params.merchantId);
-    const open = sortNewest(await rowsForWorkspace(ordersCollection, workspace))
+    const open = sortNewest(await ordersForWorkspace(workspace))
       .filter((order) => !['Cancelled', 'Delivered'].includes(order.order_status));
     res.json({ orders: open.map((row) => mapOrder(row, true)) });
   });
@@ -720,7 +722,7 @@ export function createApp({
     if (req.auth.workspace !== PRIMARY_WORKSPACE) throw new HttpError(403, 'Google Sheets is configured for the main store only.');
     if (!googleSheetWebhookUrl) throw new HttpError(503, 'Google Sheets is not configured.');
     const snapshot = await ordersCollection.doc(req.params.id).get();
-    if (!snapshot.exists || workspaceOfRecord(snapshot.data()) !== req.auth.workspace) throw new HttpError(404, 'Order not found.');
+    if (!isVisibleOrder(snapshot.data()) || workspaceOfRecord(snapshot.data()) !== req.auth.workspace) throw new HttpError(404, 'Order not found.');
     if (!snapshot.data().sheets_status) throw new HttpError(409, 'This order has no tracked Sheets export.');
     const order = await sheetExport.attempt(req.params.id);
     res.json({ order: mapOrder(order) });
@@ -757,7 +759,9 @@ export function createApp({
     if (status >= 500) console.error('Request failed:', error.message);
     res.status(status).json({ error: status === 500 ? 'The request could not be completed.' :
       status === 413 ? 'The uploaded request is too large.' : status === 400 && error.type ? 'Invalid request content.' : error.message,
-      code: error instanceof HttpError ? error.code : undefined });
+      code: error instanceof HttpError ? error.code : undefined,
+      ...(error instanceof HttpError && error.code === 'MATCHING_OPEN_ORDER' ? { orderNumber: error.orderNumber } : {}),
+    });
   });
 
   return app;

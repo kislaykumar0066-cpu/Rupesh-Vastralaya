@@ -40,7 +40,7 @@ let csrfToken: string | null = null;
 const checkoutKeys = new Map<string, string>();
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public code?: string) { super(message); }
+  constructor(message: string, public status: number, public code?: string, public orderNumber?: string) { super(message); }
 }
 
 async function checkoutSlot(body: string) {
@@ -76,7 +76,7 @@ const apiRequest = async <T>(path: string, options: RequestInit = {}): Promise<T
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) csrfToken = null;
-    throw new ApiError(payload.error || 'The request could not be completed.', response.status, payload.code);
+    throw new ApiError(payload.error || 'The request could not be completed.', response.status, payload.code, payload.orderNumber);
   }
   if (typeof payload.csrfToken === 'string') csrfToken = payload.csrfToken;
   return payload as T;
@@ -327,11 +327,18 @@ export const authApi = {
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
+    repeatOf?: string;
   }) {
     const body = JSON.stringify(order);
     const slot = await checkoutSlot(body);
     const result = await apiRequest<{ order: Order; sheetSynced: boolean }>('/api/orders', {
       method: 'POST', headers: { 'Idempotency-Key': activeCheckoutKey(slot) }, body,
+    }).catch((error) => {
+      if (error instanceof ApiError && error.code === 'CHECKOUT_VOIDED') {
+        checkoutKeys.delete(slot);
+        try { sessionStorage.removeItem(slot); } catch {}
+      }
+      throw error;
     });
     return { ...result, complete() {
       checkoutKeys.delete(slot);

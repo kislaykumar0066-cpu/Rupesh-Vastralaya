@@ -9,9 +9,15 @@ const keyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f
 const identifier = /^[A-Za-z0-9_-]{1,120}$/;
 const shipStages = new Set(['Shipped', 'Out for Delivery', 'Delivered']);
 const cutActions = new Set(['Start cutting', 'Confirm cut', 'Confirm uncut']);
+export const isVisibleOrder = (order) => Boolean(order && !order.voided_at);
+export const canVoidUnfulfilledOrder = (order) => isVisibleOrder(order) &&
+  order.payment_status === 'Cash on Delivery' && order.stock_state === 'reserved' &&
+  order.order_status !== 'Cancelled' && !shipStages.has(order.order_status) &&
+  order.cut_state !== 'cutting' && order.cut_state !== 'cut';
 
 export function createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled, marketplaceEnabled = false, requireActive = async () => {}, requireSuspended }) {
   const orders = firestore.collection('orders');
+  const checkoutMatches = firestore.collection('checkout_matches');
 
   function text(value, limit, label) {
     if (typeof value !== 'string' || value.trim().length > limit) throw new HttpError(400, 'Invalid ' + label + '.');
@@ -81,14 +87,35 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
   async function findCheckout(uid, key) {
     const ref = checkoutRef(uid, key);
     const row = (await ref.get()).data();
-    if (!row || row.firebase_uid !== uid) throw new HttpError(404, 'Order not found.');
+    if (!isVisibleOrder(row) || row.firebase_uid !== uid) throw new HttpError(404, 'Order not found.');
     return { ...row, id: ref.id };
+  }
+
+  async function findMatchingOpenOrder(transaction, matchRef, uid, fingerprint) {
+    const matches = (row) => isVisibleOrder(row) && row.firebase_uid === uid &&
+      row.checkout_fingerprint === fingerprint && !['Cancelled', 'Delivered'].includes(row.order_status);
+    const recent = (await transaction.get(matchRef)).data();
+    if (recent?.order_id) {
+      const order = (await transaction.get(orders.doc(recent.order_id))).data();
+      if (matches(order)) return order;
+    }
+
+    // Orders placed before the matching record was introduced still count.
+    const existing = await orders.where('checkout_fingerprint', '==', fingerprint).get();
+    const candidates = existing.docs.filter((doc) => matches(doc.data()))
+      .sort((a, b) => String(b.data().created_at).localeCompare(String(a.data().created_at)));
+    for (const doc of candidates) {
+      const order = (await transaction.get(orders.doc(doc.id))).data();
+      if (matches(order)) return order;
+    }
+    return null;
   }
 
   async function placeOrder({ user, key, input }) {
     const ref = checkoutRef(user.uid, key);
     const details = checkoutDetails(input, user);
     const requestHash = hash(JSON.stringify(details));
+    const matchRef = checkoutMatches.doc(hash(JSON.stringify([user.uid, requestHash])));
     const workspace = details.seller ?? PRIMARY_WORKSPACE;
     const conflict = (message) => { throw new HttpError(409, message); };
     const commit = () => firestore.runTransaction(async (transaction) => {
@@ -98,11 +125,18 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         if (record.firebase_uid !== user.uid || record.checkout_fingerprint !== requestHash) {
           throw new HttpError(409, 'This checkout request has already been placed.', 'CHECKOUT_ALREADY_PLACED');
         }
+        if (!isVisibleOrder(record)) throw new HttpError(409, 'This order was voided. Start a new checkout to place an order.', 'CHECKOUT_VOIDED');
         return { order: { ...record, id: ref.id }, created: false };
       }
 
       if (workspace !== PRIMARY_WORKSPACE && !marketplaceEnabled) conflict('This seller is unavailable for checkout.');
       const guard = await requireActive(workspace, transaction);
+      const matchingOrder = await findMatchingOpenOrder(transaction, matchRef, user.uid, requestHash);
+      if (matchingOrder && input.repeatOf !== matchingOrder.order_number) {
+        const error = new HttpError(409, 'You already have an open order with these same details.', 'MATCHING_OPEN_ORDER');
+        error.orderNumber = matchingOrder.order_number;
+        throw error;
+      }
       const reservations = new Map();
       for (const productId of [...new Set(details.items.map((item) => item.productId))]) {
         try {
@@ -173,6 +207,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         await merchantWorkspace.writeStock(transaction, entry);
       }
       await transaction.set(ref, order);
+      await transaction.set(matchRef, { order_id: ref.id });
       return { order: { ...order, id: ref.id }, created: true };
     });
     try {
@@ -184,7 +219,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     }
   }
 
-  async function updateStatus(id, status, workspace, takeover) {
+  async function updateStatus(id, status, workspace, takeover, correction) {
     const ref = orders.doc(id);
     return firestore.runTransaction(async (transaction) => {
       const suspended = takeover ? await requireSuspended(takeover.merchantId, transaction) : null;
@@ -193,6 +228,17 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       const snapshot = await transaction.get(ref);
       const order = snapshot.data();
       if (!order || workspaceOfRecord(order) !== workspace) throw new HttpError(404, 'Order not found.');
+      if (correction && (order.firebase_uid !== correction.uid || order.order_number !== correction.orderNumber)) {
+        throw new HttpError(409, 'The order no longer matches the reviewed customer and order number.');
+      }
+      if (!isVisibleOrder(order)) {
+        if (correction) return { ...order, id: ref.id };
+        throw new HttpError(404, 'Order not found.');
+      }
+      if (correction && !canVoidUnfulfilledOrder(order)) {
+        throw new HttpError(409, 'Only unpaid, undispatched orders with uncut stock can be voided here.');
+      }
+      const previousStatus = order.order_status;
       if (takeover && ['Cancelled', 'Delivered'].includes(order.order_status)) {
         throw new HttpError(409, 'Only open orders are available for Admin takeover.');
       }
@@ -230,6 +276,11 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         order.stock_state = 'released';
       }
       if (!cutAction) order.order_status = status;
+      if (correction) {
+        order.voided_at = new Date().toISOString();
+        order.voided_previous_status = previousStatus;
+        order.void_reason = correction.reason;
+      }
       await guard?.();
       for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
       if (takeover) {
@@ -243,5 +294,12 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     });
   }
 
-  return { findCheckout, placeOrder, updateStatus };
+  function voidUnfulfilledOrder(id, workspace, { uid, orderNumber, reason }) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 500) {
+      throw new HttpError(400, 'Enter a reason for voiding this order.');
+    }
+    return updateStatus(id, 'Cancelled', workspace, undefined, { uid, orderNumber, reason: reason.trim() });
+  }
+
+  return { findCheckout, placeOrder, updateStatus, voidUnfulfilledOrder };
 }

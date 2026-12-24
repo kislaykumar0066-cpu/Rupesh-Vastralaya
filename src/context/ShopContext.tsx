@@ -105,6 +105,7 @@ interface ShopContextType {
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
+    repeatOf?: string;
   }) => Promise<Order>;
 
   // Invoice / Bill Modal
@@ -662,6 +663,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     paymentMethod: string;
     couponCode?: string;
     expectedTotalPaise: number;
+    repeatOf?: string;
   }): Promise<Order> => {
     if (authStatus !== 'authenticated' || authRole !== 'customer') throw new Error('Sign in as a customer before placing an order.');
     const selected = checkoutItems;
@@ -678,7 +680,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         selectedColor: item.product.colors.length ? item.selectedColor : '',
       })),
     }).catch(async (error) => {
-      if (error instanceof ApiError && error.status === 409) await refreshCatalog().catch(() => {});
+      if (error instanceof ApiError && error.status === 409 && error.code !== 'MATCHING_OPEN_ORDER') {
+        await refreshCatalog().catch(() => {});
+      }
       throw error;
     });
     const newOrder = result.order;

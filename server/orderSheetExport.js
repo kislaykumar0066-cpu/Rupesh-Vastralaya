@@ -8,7 +8,7 @@ export function createOrderSheetExport({ firestore, send }) {
     const lease = randomUUID();
     const claimed = await firestore.runTransaction(async (transaction) => {
       const order = (await transaction.get(ref)).data();
-      if (!order || order.sheets_status === 'synced' || !order.sheets_status ||
+      if (!order || order.voided_at || order.sheets_status === 'synced' || !order.sheets_status ||
         (order.sheets_status === 'sending' && order.sheets_lease_until > Date.now())) {
         return { order, send: false };
       }

@@ -1,6 +1,6 @@
 import { cartItemPhoto, cartItemProblem, cartLinePaise, cutMetres, PRIMARY_SHOP, selectionLabel,
   sellerDeliveryMode, sellerDeliversToPin, sellerNameOf } from '../../lib/marketplace';
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { 
   X, 
   CheckCircle2, 
@@ -54,6 +54,7 @@ export const CheckoutModal: React.FC = () => {
     setCurrentView,
     currentCustomer,
     setIsAccountOpen,
+    refreshOrdersFromFirestore,
     showToast
   } = useShop();
 
@@ -62,6 +63,9 @@ export const CheckoutModal: React.FC = () => {
   const [saveAddressOptIn, setSaveAddressOptIn] = useState(true);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [submissionError, setSubmissionError] = useState('');
+  const [matchingOrderNumber, setMatchingOrderNumber] = useState<string>();
+  const form = useRef<HTMLFormElement>(null);
+  const submitting = useRef(false);
 
   const [couponCode, setCouponCode] = useState('HAJIPUR10');
   const [couponApplied, setCouponApplied] = useState(true);
@@ -74,7 +78,12 @@ export const CheckoutModal: React.FC = () => {
   useEffect(() => {
     setFormData(addressForm(currentCustomer));
   }, [currentCustomer]);
-  useEffect(() => setSubmissionError(''), [isCheckoutOpen, checkoutSellerId]);
+  function clearSubmissionFeedback() {
+    setSubmissionError('');
+    setMatchingOrderNumber(undefined);
+  }
+
+  useEffect(clearSubmissionFeedback, [isCheckoutOpen, checkoutSellerId]);
 
   if (!isCheckoutOpen && !placedOrderSuccess) return null;
 
@@ -88,10 +97,8 @@ export const CheckoutModal: React.FC = () => {
   const deliveryBlocked = mode === 'unavailable' || outsidePins || (mode === 'radius' && radiusCheck.status !== 'eligible');
   const stockBlocked = !cart.length || cart.some((item) => cartItemProblem(item, cart));
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (isSubmittingOrder || deliveryBlocked || stockBlocked) return;
+  const placeReviewedOrder = async () => {
+    if (submitting.current || deliveryBlocked || stockBlocked || !form.current?.reportValidity()) return;
 
     if (!/^[6-9]\d{9}$/.test(formData.phone)) {
       setSubmissionError('Please enter a valid 10-digit mobile number.');
@@ -107,6 +114,7 @@ export const CheckoutModal: React.FC = () => {
     }
 
     setSubmissionError('');
+    submitting.current = true;
     setIsSubmittingOrder(true);
 
     try {
@@ -125,6 +133,7 @@ export const CheckoutModal: React.FC = () => {
         paymentMethod: 'Cash on Delivery (Pay when delivered)',
         couponCode: primaryShop && couponApplied ? couponCode.trim() : '',
         expectedTotalPaise: Math.round(finalPayable * 100),
+        repeatOf: matchingOrderNumber,
       });
       if (saveAddressOptIn) {
         await authApi.saveProfile({ ...address, name: formData.name.trim(), phone: formData.phone.trim() }).catch(() => {
@@ -132,9 +141,14 @@ export const CheckoutModal: React.FC = () => {
         });
       }
     } catch (err) {
-      setSubmissionError(err instanceof Error ? err.message : 'Order could not be saved.');
-      if (mode === 'radius' && err instanceof ApiError && err.status === 409) radiusCheck.retry();
+      if (err instanceof ApiError && err.code === 'MATCHING_OPEN_ORDER' && err.orderNumber) {
+        setMatchingOrderNumber(err.orderNumber);
+      } else {
+        setSubmissionError(err instanceof Error ? err.message : 'Order could not be saved.');
+        if (mode === 'radius' && err instanceof ApiError && err.status === 409) radiusCheck.retry();
+      }
     } finally {
+      submitting.current = false;
       setIsSubmittingOrder(false);
     }
   };
@@ -251,6 +265,7 @@ export const CheckoutModal: React.FC = () => {
           </div>
           <button
             onClick={() => setIsCheckoutOpen(false)}
+            disabled={isSubmittingOrder}
             className="p-1.5 rounded-full hover:bg-brand-600 text-white transition-colors cursor-pointer"
             aria-label="Close"
           >
@@ -259,7 +274,7 @@ export const CheckoutModal: React.FC = () => {
         </div>
 
         {/* Checkout Form & Order Summary */}
-        <form onSubmit={handleSubmit} onChange={() => setSubmissionError('')}
+        <form ref={form} onSubmit={(event) => event.preventDefault()} onChange={clearSubmissionFeedback}
           className="p-4 sm:p-6 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
           
           {/* Left Column: Shipping Address & Payment Selection */}
@@ -430,7 +445,7 @@ export const CheckoutModal: React.FC = () => {
                 <h3 className="text-xs font-bold text-slate-900">Delivery address map pin</h3>
                 <p className="text-xs text-slate-700">Delivery is available within 10 km in a straight line. Check that this pin matches the address above. The seller receives the pin with your order.</p>
                 <DeliveryPointPicker value={deliveryPoint} disabled={isSubmittingOrder} onChange={(point) => {
-                  setSubmissionError('');
+                  clearSubmissionFeedback();
                   setDeliveryPoint(point);
                 }} />
                 <DeliveryAvailability {...radiusCheck} />
@@ -530,8 +545,19 @@ export const CheckoutModal: React.FC = () => {
             <div className="space-y-2 pt-2">
               {stockBlocked && <p role="status" className="text-xs font-semibold text-rose-700">Return to the cart or product details to review available items and quantities.</p>}
               {submissionError && <p role="alert" className="text-xs font-semibold text-rose-700">{submissionError}</p>}
+              {matchingOrderNumber && (
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <p role="status">Order <strong>{matchingOrderNumber}</strong> is still open with the same details.</p>
+                  <button type="button" className="font-bold underline" onClick={() => {
+                    setIsCheckoutOpen(false);
+                    setIsAccountOpen(true);
+                    void refreshOrdersFromFirestore().catch(() => {});
+                  }}>View my orders</button>
+                </div>
+              )}
               <button
-                type="submit"
+                type="button"
+                onClick={() => void placeReviewedOrder()}
                 disabled={isSubmittingOrder || stockBlocked || deliveryBlocked}
                 className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 text-sm cursor-pointer disabled:bg-slate-400"
               >
@@ -542,7 +568,7 @@ export const CheckoutModal: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <span>Confirm &amp; Place Order</span>
+                    <span>{matchingOrderNumber ? 'Place another order' : 'Confirm & Place Order'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
