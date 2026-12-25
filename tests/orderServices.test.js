@@ -76,7 +76,7 @@ const setup = ({ stockCount = 3, sheetsEnabled = false } = {}) => {
   });
   const orders = createOrderService({ firestore, merchantWorkspace, HttpError, sheetsEnabled });
   const stock = async () => (await merchantWorkspace.readProducts(PRIMARY_WORKSPACE))[0].stockCount;
-  return { orders, stock, firestore };
+  return { orders, stock, firestore, merchantWorkspace };
 };
 
 function checkout(overrides = {}) {
@@ -173,6 +173,78 @@ test('voiding an unwanted order preserves an audit record and restores stock onc
     [[retained.order_number, 'Packed']]);
   const replacement = await orders.placeOrder({ user, key: randomUUID(), input });
   assert.equal(replacement.created, true);
+});
+
+test('a customer reviews and saves quantity changes without repricing existing units or changing the order number', async () => {
+  const { orders, stock, firestore, merchantWorkspace } = setup({ stockCount: 6 });
+  const key = randomUUID();
+  const input = checkout({ items: [{ ...checkout().items[0], quantity: 2 }], couponCode: 'HAJIPUR10', expectedTotalPaise: 220050 });
+  const { order } = await orders.placeOrder({ user, key, input });
+  const updatePrice = (price) => firestore.runTransaction(async (transaction) => {
+    const row = await merchantWorkspace.loadProduct(PRIMARY_WORKSPACE, 'sample-shirt', transaction);
+    await merchantWorkspace.writeStock(transaction, { ...row, product: { ...row.product, price } });
+  });
+  await updatePrice(1300);
+  const draft = { revision: 0, lines: [{ quantity: 3 }], additions: [] };
+  await assert.rejects(orders.editCustomerOrder(order.id, 'other-buyer', draft, true), { status: 404 });
+  const quote = await orders.editCustomerOrder(order.id, user.uid, draft, true);
+  assert.deepEqual(quote.order.items.map(({ quantity, price }) => [quantity, price]), [[2, 1200.25], [1, 1300]]);
+  assert.equal(quote.order.total_amount, 3500.50);
+  assert.equal(await stock(), 4);
+  assert.equal((await orders.findCheckout(user.uid, key)).items.length, 1);
+  await updatePrice(1400);
+  await assert.rejects(orders.editCustomerOrder(order.id, user.uid, { ...draft, quoteKey: quote.quoteKey }),
+    { status: 409, code: 'ORDER_QUOTE_CHANGED' });
+  assert.equal(await stock(), 4);
+  const updatedQuote = await orders.editCustomerOrder(order.id, user.uid, draft, true);
+  const saved = await orders.editCustomerOrder(order.id, user.uid, { ...draft, quoteKey: updatedQuote.quoteKey });
+  const retry = await orders.editCustomerOrder(order.id, user.uid, { ...draft, quoteKey: updatedQuote.quoteKey });
+  assert.equal(saved.order.order_number, order.order_number);
+  assert.equal(saved.order.receipt.issuedAt, order.receipt.issuedAt);
+  assert.equal(saved.order.receipt.totalPaise, 360050);
+  assert.equal(saved.order.order_revision, 1);
+  assert.deepEqual(retry, saved);
+  assert.equal(await stock(), 3);
+  assert.equal((await orders.placeOrder({ user, key, input })).order.order_revision, 1);
+  await assert.rejects(orders.updateStatus(order.id, 'Packed', PRIMARY_WORKSPACE, undefined, { expectedRevision: 0 }),
+    { code: 'ORDER_CHANGED' });
+
+  const reduce = { revision: 1, lines: [{ quantity: 1 }, { quantity: 0 }], additions: [] };
+  const reductionQuote = await orders.editCustomerOrder(order.id, user.uid, reduce, true);
+  assert.equal(reductionQuote.order.discount_amount, 0);
+  const reduced = await orders.editCustomerOrder(order.id, user.uid, { ...reduce, quoteKey: reductionQuote.quoteKey });
+  assert.deepEqual(reduced.order.items.map(({ quantity, price }) => [quantity, price]), [[1, 1200.25]]);
+  assert.equal(await stock(), 5);
+  await assert.rejects(orders.placeOrder({ user, key: randomUUID(), input: checkout({ couponCode: 'HAJIPUR10' }) }),
+    { code: 'MATCHING_OPEN_ORDER', orderNumber: order.order_number });
+  await assert.rejects(orders.cancelCustomerOrder(order.id, user.uid, 1), { code: 'ORDER_CHANGED' });
+  const cancelled = await Promise.all([
+    orders.cancelCustomerOrder(order.id, user.uid, 2),
+    orders.cancelCustomerOrder(order.id, user.uid, 2),
+  ]);
+  assert.equal(cancelled[0].order_status, 'Cancelled');
+  assert.equal(cancelled[0].order_number, order.order_number);
+  assert.equal(cancelled[0].customer_change, 'cancelled');
+  assert.equal(await stock(), 6);
+  assert.equal(isVisibleOrder(cancelled[0]), true);
+});
+
+test('guarded order editing keeps stock and shipment consistent when a merchant starts fulfillment', async () => {
+  const { orders, stock } = setup();
+  const input = checkout();
+  const { order } = await orders.placeOrder({ user, key: randomUUID(), input });
+  const draft = { revision: 0, lines: [{ quantity: 2 }], additions: [] };
+  const quote = await orders.editCustomerOrder(order.id, user.uid, draft, true);
+  const attempts = await Promise.allSettled([
+    orders.updateStatus(order.id, 'Processing', PRIMARY_WORKSPACE, undefined, { expectedRevision: 0 }),
+    orders.editCustomerOrder(order.id, user.uid, { ...draft, quoteKey: quote.quoteKey }),
+  ]);
+  assert.equal(attempts[0].status, 'fulfilled');
+  assert.equal(attempts[1].reason.code, 'ORDER_LOCKED');
+  await assert.rejects(orders.cancelCustomerOrder(order.id, user.uid, 0), { code: 'ORDER_LOCKED' });
+  await orders.updateStatus(order.id, 'Order Placed', PRIMARY_WORKSPACE);
+  await assert.rejects(orders.cancelCustomerOrder(order.id, user.uid, 2), { code: 'ORDER_LOCKED' });
+  assert.equal(await stock(), 2);
 });
 
 test('stock is shared between variants, and a cancellation releases it only once', async () => {
@@ -317,6 +389,31 @@ test('fabric checkout respects PIN codes, cut increments, one roll, and last-len
   const started = await service.updateStatus(order.id, 'Start cutting', 'seller-a');
   assert.equal(started.cut_state, 'cutting');
   await assert.rejects(service.updateStatus(order.id, 'Cancelled', 'seller-a'), { status: 409 });
+});
+
+test('fabric can be adjusted before cutting and releases the exact uncut reservations', async () => {
+  const { merchantWorkspace, placeCut, service, shirt, add } = await marketplaceFixture();
+  const extra = await add('seller-a', { name: 'Cotton scarf', stockCount: 1 });
+  const { order } = await placeCut(175);
+  const draft = { revision: 0, lines: [{ quantity: 1, cutLengthCm: 125 }], additions: [] };
+  const addShirt = { productId: shirt.product.id, quantity: 1, selectedSize: 'M', selectedColor: 'Blue' };
+  await assert.rejects(service.editCustomerOrder(order.id, user.uid, { ...draft, additions: [addShirt] }, true), { status: 409 });
+  const rows = async () => (await merchantWorkspace.readProducts('seller-a')).find((item) => item.inventory?.kind === 'fabric').inventory.rolls;
+  assert.deepEqual((await rows()).map((roll) => roll.availableCm), [25, 150]);
+  draft.additions.push({ productId: extra.product.id, quantity: 1, selectedSize: '', selectedColor: '' });
+  const quote = await service.editCustomerOrder(order.id, user.uid, draft, true);
+  const { order: adjusted } = await service.editCustomerOrder(order.id, user.uid, { ...draft, quoteKey: quote.quoteKey });
+  assert.equal(adjusted.items.find((item) => item.cutLengthCm)?.rollLabel, 'Roll 2');
+  assert.deepEqual((await rows()).map((roll) => roll.availableCm), [200, 25]);
+  await service.cancelCustomerOrder(order.id, user.uid, 1);
+  assert.deepEqual((await rows()).map((roll) => roll.availableCm), [200, 150]);
+  assert.equal((await merchantWorkspace.readProducts('seller-a')).find((item) => item.id === extra.product.id).stockCount, 1);
+
+  const { order: cutting } = await placeCut(175);
+  await service.updateStatus(cutting.id, 'Start cutting', 'seller-a');
+  await assert.rejects(service.cancelCustomerOrder(cutting.id, user.uid, 1), { code: 'ORDER_LOCKED' });
+  await service.updateStatus(cutting.id, 'Confirm uncut', 'seller-a');
+  await assert.rejects(service.editCustomerOrder(cutting.id, user.uid, { ...draft, revision: 2 }, true), { code: 'ORDER_LOCKED' });
 });
 
 test('a saved shop pin applies the inclusive 10 km radius before stock is reserved', async () => {

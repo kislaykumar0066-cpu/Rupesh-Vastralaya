@@ -1,5 +1,5 @@
 import { cutMetres, selectionLabel } from '../../lib/marketplace';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   User, 
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { OrderStatus, Customer } from '../../types';
+import { CancelCustomerOrder, EditCustomerOrder } from './CustomerOrderChanges';
 
 const TRACKING_STEPS: { status: OrderStatus; label: string; desc: string }[] = [
   { status: 'Order Placed', label: 'Order Placed', desc: 'Received at Shubhai Chowk' },
@@ -36,8 +37,8 @@ const getStepIndex = (status: OrderStatus): number => {
   switch (status) {
     case 'Order Placed':
     case 'Pending':
-      return 0;
     case 'Processing':
+      return 0;
     case 'Packed':
       return 1;
     case 'Shipped':
@@ -71,6 +72,10 @@ export const CustomerAccountModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'orders' | 'profile' | 'addresses' | 'wishlist'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [orderAction, setOrderAction] = useState<{ id: string; kind: 'edit' | 'cancel' } | null>(null);
+  useEffect(() => {
+    if (!isAccountOpen || activeTab !== 'orders') setOrderAction(null);
+  }, [isAccountOpen, activeTab]);
 
   if (!isAccountOpen || !currentCustomer) return null;
 
@@ -281,7 +286,7 @@ export const CustomerAccountModal: React.FC = () => {
                                   {order.paymentMethod}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   onClick={() => setActiveInvoiceOrder(order)}
                                   className="px-2.5 py-1 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
@@ -290,6 +295,18 @@ export const CustomerAccountModal: React.FC = () => {
                                   <FileText className="w-3.5 h-3.5 text-gold-300" />
                                   <span>View E-Invoice</span>
                                 </button>
+                                {order.canCustomerChange && (
+                                  <>
+                                    <button type="button" onClick={() => setOrderAction({ id: order.id, kind: 'edit' })}
+                                      className="min-h-8 rounded-lg border border-brand-200 px-2.5 py-1 font-bold text-brand-700">
+                                      Edit Order
+                                    </button>
+                                    <button type="button" onClick={() => setOrderAction({ id: order.id, kind: 'cancel' })}
+                                      className="min-h-8 rounded-lg border border-rose-200 px-2.5 py-1 font-bold text-rose-700">
+                                      Cancel Order
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
 
@@ -297,11 +314,13 @@ export const CustomerAccountModal: React.FC = () => {
                             <div className="p-4 sm:p-5 bg-white border-b border-slate-100">
                               <div className="mb-2 flex items-center justify-between text-xs">
                                 <span className="font-bold text-slate-700">Shipment Status:</span>
-                                <span className="font-black text-brand-600 bg-brand-50 px-2 py-0.5 rounded-full border border-brand-100">
+                                <span className={`rounded-full border px-2 py-0.5 font-black ${order.orderStatus === 'Cancelled'
+                                  ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-brand-100 bg-brand-50 text-brand-600'}`}>
                                   {order.orderStatus}
                                 </span>
                               </div>
 
+                              {order.orderStatus === 'Cancelled' ? <p className="text-xs text-slate-600">No payment is due.</p> :
                               <div className="grid grid-cols-4 gap-2 pt-2">
                                 {TRACKING_STEPS.map((step, idx) => {
                                   const isCompleted = stepIdx >= idx;
@@ -325,7 +344,10 @@ export const CustomerAccountModal: React.FC = () => {
                                     </div>
                                   );
                                 })}
-                              </div>
+                              </div>}
+                              {!order.canCustomerChange && ['Order Placed', 'Pending', 'Processing', 'Packed'].includes(order.orderStatus) && (
+                                <p className="mt-2 text-xs text-slate-600">Contact the store for changes to this order.</p>
+                              )}
                             </div>
 
                             {/* Items in this Order */}
@@ -345,8 +367,11 @@ export const CustomerAccountModal: React.FC = () => {
                               ))}
                             </div>
 
-                            {/* Delivery Location Note */}
-                            <div className="px-4 py-2.5 bg-slate-50 text-[11px] text-slate-500 flex items-center justify-between border-t border-slate-100">
+                            {orderAction?.id === order.id && (orderAction.kind === 'edit' ?
+                              <EditCustomerOrder order={order} onClose={() => setOrderAction(null)} /> :
+                              <CancelCustomerOrder order={order} onClose={() => setOrderAction(null)} />)}
+
+                            {order.orderStatus !== 'Cancelled' && <div className="px-4 py-2.5 bg-slate-50 text-[11px] text-slate-500 flex items-center justify-between border-t border-slate-100">
                               <span className="flex items-center gap-1 truncate">
                                 <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
                                 <span className="truncate">
@@ -356,7 +381,7 @@ export const CustomerAccountModal: React.FC = () => {
                               <span className="text-emerald-700 font-bold shrink-0">
                                 Free Doorstep Delivery
                               </span>
-                            </div>
+                            </div>}
 
                           </div>
                         );
@@ -474,7 +499,7 @@ export const CustomerAccountModal: React.FC = () => {
 
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                       <span className="text-slate-400 text-[10px] uppercase font-bold block">Orders Count</span>
-                      <p className="font-bold text-brand-600 mt-0.5">{displayedOrders.length} Completed / In-Transit</p>
+                      <p className="font-bold text-brand-600 mt-0.5">{displayedOrders.length} in history</p>
                     </div>
                   </div>
                 </div>

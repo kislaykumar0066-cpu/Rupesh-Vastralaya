@@ -9,7 +9,15 @@ const keyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f
 const identifier = /^[A-Za-z0-9_-]{1,120}$/;
 const shipStages = new Set(['Shipped', 'Out for Delivery', 'Delivered']);
 const cutActions = new Set(['Start cutting', 'Confirm cut', 'Confirm uncut']);
+const fulfillmentStages = new Set(['Processing', 'Packed', ...shipStages]);
+const optionKey = (item) => JSON.stringify([item.productId, item.selectedSize, item.selectedColor]);
 export const isVisibleOrder = (order) => Boolean(order && !order.voided_at);
+export const orderRevision = (order) => order.order_revision ?? 0;
+export const customerCanChangeOrder = (order) => isVisibleOrder(order) &&
+  order.stock_state === 'reserved' && order.payment_status === 'Cash on Delivery' &&
+  ['Order Placed', 'Pending'].includes(order.order_status) && !order.customer_changes_locked &&
+  (!order.cut_state || order.cut_state === 'reserved') && Boolean(order.receipt) &&
+  Array.isArray(order.items) && order.items.length > 0;
 export const canVoidUnfulfilledOrder = (order) => isVisibleOrder(order) &&
   order.payment_status === 'Cash on Delivery' && order.stock_state === 'reserved' &&
   order.order_status !== 'Cancelled' && !shipStages.has(order.order_status) &&
@@ -44,9 +52,24 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
 
     const seller = input.sellerId ?? PRIMARY_WORKSPACE;
     if (!isWorkspaceId(seller)) throw new HttpError(400, 'Choose a valid seller.');
+    const items = normalizeOrderItems(input.items);
+    const address = {
+      street, landmark: text(input.address.landmark ?? '', 160, 'landmark'),
+      city: text(input.address.city, 100, 'city'), state: text(input.address.state, 100, 'state'), pincode: digits,
+    };
+    if (!address.city || !address.state) throw new HttpError(400, 'Enter a delivery city and state.');
+    const deliveryLocation = readDeliveryLocation(input.deliveryLocation);
+    if (input.deliveryLocation !== undefined && !deliveryLocation) throw new HttpError(400, 'Enter a valid delivery pin.');
+    return { name, phone, address, items, couponCode: text(input.couponCode ?? '', 48, 'coupon').toUpperCase(),
+      expectedTotalPaise: input.expectedTotalPaise, ...(seller === PRIMARY_WORKSPACE ? {} : { seller }),
+      ...(deliveryLocation ? { deliveryLocation } : {}) };
+  }
+
+  function normalizeOrderItems(items) {
+    if (!Array.isArray(items) || items.length > 40) throw new HttpError(400, 'Choose up to 40 order lines.');
     const lines = new Map();
     const measured = [];
-    for (const item of input.items) {
+    for (const item of items) {
       if (typeof item?.productId !== 'string' || !identifier.test(item.productId) ||
         !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 20) {
         throw new HttpError(400, 'The cart contains an invalid product or quantity.');
@@ -61,22 +84,54 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         measured.push({ productId, selectedSize, selectedColor, quantity: 1, cutLengthCm: item.cutLengthCm });
         continue;
       }
-      const variant = JSON.stringify([productId, selectedSize, selectedColor]);
+      const variant = optionKey({ productId, selectedSize, selectedColor });
       const quantity = item.quantity + (lines.get(variant)?.quantity ?? 0);
       if (quantity > 20) throw new HttpError(400, 'Order up to 20 units of each product variant.');
       lines.set(variant, { productId, selectedSize, selectedColor, quantity });
     }
-    const items = [...lines.keys()].sort().map((variant) => lines.get(variant)).concat(measured);
-    const address = {
-      street, landmark: text(input.address.landmark ?? '', 160, 'landmark'),
-      city: text(input.address.city, 100, 'city'), state: text(input.address.state, 100, 'state'), pincode: digits,
-    };
-    if (!address.city || !address.state) throw new HttpError(400, 'Enter a delivery city and state.');
-    const deliveryLocation = readDeliveryLocation(input.deliveryLocation);
-    if (input.deliveryLocation !== undefined && !deliveryLocation) throw new HttpError(400, 'Enter a valid delivery pin.');
-    return { name, phone, address, items, couponCode: text(input.couponCode ?? '', 48, 'coupon').toUpperCase(),
-      expectedTotalPaise: input.expectedTotalPaise, ...(seller === PRIMARY_WORKSPACE ? {} : { seller }),
-      ...(deliveryLocation ? { deliveryLocation } : {}) };
+    return [...lines.keys()].sort().map((variant) => lines.get(variant)).concat(measured);
+  }
+
+  function checkRevision(order, revision) {
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new HttpError(400, 'An order revision is required.');
+    if (orderRevision(order) !== revision) throw new HttpError(409, 'This order changed. Refresh it before trying again.', 'ORDER_CHANGED');
+  }
+
+  const conflict = (message) => { throw new HttpError(409, message); };
+  const matchRefFor = (uid, fingerprint) => checkoutMatches.doc(hash(JSON.stringify([uid, fingerprint])));
+
+  function pricedItem(workspace, product, item) {
+    const allocation = reserveLine(product, item, conflict);
+    const image = merchantWorkspace.orderImage(workspace, product, allocation.stockRowId);
+    return { ...item, ...allocation, productName: product.name,
+      price: allocation.lineTotalPaise / (item.quantity * 100), image: image?.length <= 1000 ? image : '' };
+  }
+
+  function orderTotals(items, workspace, couponCode) {
+    const subtotalPaise = items.reduce((sum, item) => sum + item.lineTotalPaise, 0);
+    const discountPaise = workspace === PRIMARY_WORKSPACE && couponCode === 'HAJIPUR10' && subtotalPaise >= 200000 ? 20000 : 0;
+    const totalPaise = subtotalPaise - discountPaise;
+    if (!Number.isSafeInteger(totalPaise) || totalPaise < 0 || totalPaise > 1000000000) {
+      throw new HttpError(400, 'The order total exceeds the checkout limit.');
+    }
+    return { subtotalPaise, discountPaise, totalPaise };
+  }
+
+  async function loadOrderStock(workspace, transaction, released, added = []) {
+    const releasedProducts = new Set(released.map((item) => item.productId));
+    const stock = new Map();
+    const ids = [...new Set([...releasedProducts, ...added.map((item) => item.productId)])].sort();
+    for (const id of ids) {
+      try {
+        const row = await merchantWorkspace.loadProduct(workspace, id, transaction, { includeArchived: releasedProducts.has(id) });
+        stock.set(id, { ...row, product: structuredClone(row.product) });
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) conflict('An item is no longer available from this shop.');
+        throw error;
+      }
+    }
+    for (const item of released) releaseLine(stock.get(item.productId).product, item, conflict);
+    return stock;
   }
 
   function checkoutRef(uid, key) {
@@ -93,7 +148,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
 
   async function findMatchingOpenOrder(transaction, matchRef, uid, fingerprint) {
     const matches = (row) => isVisibleOrder(row) && row.firebase_uid === uid &&
-      row.checkout_fingerprint === fingerprint && !['Cancelled', 'Delivered'].includes(row.order_status);
+      (row.edited_checkout_fingerprint ?? row.checkout_fingerprint) === fingerprint &&
+      !['Cancelled', 'Delivered'].includes(row.order_status);
     const recent = (await transaction.get(matchRef)).data();
     if (recent?.order_id) {
       const order = (await transaction.get(orders.doc(recent.order_id))).data();
@@ -101,7 +157,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     }
 
     // Orders placed before the matching record was introduced still count.
-    const existing = await orders.where('checkout_fingerprint', '==', fingerprint).get();
+    const existing = await orders.where('firebase_uid', '==', uid).get();
     const candidates = existing.docs.filter((doc) => matches(doc.data()))
       .sort((a, b) => String(b.data().created_at).localeCompare(String(a.data().created_at)));
     for (const doc of candidates) {
@@ -115,9 +171,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     const ref = checkoutRef(user.uid, key);
     const details = checkoutDetails(input, user);
     const requestHash = hash(JSON.stringify(details));
-    const matchRef = checkoutMatches.doc(hash(JSON.stringify([user.uid, requestHash])));
+    const matchRef = matchRefFor(user.uid, requestHash);
     const workspace = details.seller ?? PRIMARY_WORKSPACE;
-    const conflict = (message) => { throw new HttpError(409, message); };
     const commit = () => firestore.runTransaction(async (transaction) => {
       const existing = await transaction.get(ref);
       if (existing.exists) {
@@ -155,18 +210,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         location: details.deliveryLocation, pincode: details.address.pincode,
       });
       if (delivery.status !== 'eligible') throw new HttpError(409, ...(deliveryErrors[delivery.status] ?? deliveryErrors.unavailable));
-      let subtotalPaise = 0;
-      const items = details.items.map((item) => {
-        const { product } = reservations.get(item.productId);
-        const allocation = reserveLine(product, item, conflict);
-        subtotalPaise += allocation.lineTotalPaise;
-        const image = merchantWorkspace.orderImage(workspace, product, allocation.stockRowId);
-        return { ...item, ...allocation, productName: product.name,
-          price: allocation.lineTotalPaise / (item.quantity * 100), image: image?.length <= 1000 ? image : '' };
-      });
-      const discountPaise = workspace === PRIMARY_WORKSPACE && details.couponCode === 'HAJIPUR10' && subtotalPaise >= 200000 ? 20000 : 0;
-      const totalPaise = subtotalPaise - discountPaise;
-      if (totalPaise > 1000000000) throw new HttpError(400, 'The order total exceeds the checkout limit.');
+      const items = details.items.map((item) => pricedItem(workspace, reservations.get(item.productId).product, item));
+      const { subtotalPaise, discountPaise, totalPaise } = orderTotals(items, workspace, details.couponCode);
       if (totalPaise !== details.expectedTotalPaise) throw new HttpError(409, 'The order total has changed. Review your cart and try again.');
 
       const now = new Date();
@@ -178,6 +223,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         ...(items.some((item) => item.cutLengthCm !== undefined) ? { cut_state: 'reserved' } : {}),
         firebase_uid: user.uid,
         checkout_fingerprint: requestHash,
+        checkout_coupon_code: details.couponCode,
         stock_state: 'reserved',
         customer_name: details.name,
         customer_phone: details.phone,
@@ -219,7 +265,153 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     }
   }
 
-  async function updateStatus(id, status, workspace, takeover, correction) {
+  async function ownedOrder(ref, transaction, uid) {
+    const order = (await transaction.get(ref)).data();
+    if (!isVisibleOrder(order) || order.firebase_uid !== uid) throw new HttpError(404, 'Order not found.');
+    return order;
+  }
+
+  function checkCustomerChange(order, revision) {
+    if (!customerCanChangeOrder(order)) {
+      throw new HttpError(409, 'This order can no longer be changed online. Contact the store for help.', 'ORDER_LOCKED');
+    }
+    checkRevision(order, revision);
+  }
+
+  function changedLines(order, input) {
+    if (!Array.isArray(input.lines) || input.lines.length !== order.items.length ||
+      !Array.isArray(input.additions) || input.additions.length > 40) {
+      throw new HttpError(400, 'Review the quantities and items for this order.');
+    }
+    const kept = [];
+    const released = [];
+    const added = [...input.additions];
+    order.items.forEach((item, index) => {
+      const { quantity, cutLengthCm } = input.lines[index] ?? {};
+      const measured = item.cutLengthCm !== undefined;
+      if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (measured ? 1 : 20) ||
+        (!measured && cutLengthCm !== undefined)) {
+        throw new HttpError(400, 'Enter a valid quantity for each item.');
+      }
+      if (quantity === 0) {
+        released.push(item);
+        return;
+      }
+      const selection = { productId: item.productId, selectedSize: item.selectedSize, selectedColor: item.selectedColor };
+      if (measured && cutLengthCm !== undefined && cutLengthCm !== item.cutLengthCm) {
+        released.push(item);
+        added.push({ ...selection, quantity: 1, cutLengthCm });
+        return;
+      }
+      if (quantity < item.quantity) {
+        released.push({ ...item, quantity: item.quantity - quantity });
+        kept.push({ ...item, quantity, lineTotalPaise: Math.round(item.price * 100) * quantity });
+      } else {
+        kept.push(item);
+        if (quantity > item.quantity) added.push({ ...selection, quantity: quantity - item.quantity });
+      }
+    });
+    if (!added.length && !released.length) throw new HttpError(400, 'Make a change before reviewing the order.');
+    const additions = normalizeOrderItems(added);
+    if (!kept.length && !additions.length) throw new HttpError(400, 'Use Cancel Order to remove all items.');
+    // Validate the combined quantity cap even when current and original prices differ.
+    normalizeOrderItems([...kept, ...additions]);
+    return { kept, released, additions };
+  }
+
+  function combineOrderItems(items) {
+    const byPrice = new Map();
+    const combined = [];
+    for (const line of items) {
+      if (line.cutLengthCm !== undefined) {
+        combined.push(line);
+        continue;
+      }
+      const key = JSON.stringify([optionKey(line), line.stockRowId, line.price]);
+      const existing = byPrice.get(key);
+      if (existing) {
+        existing.quantity += line.quantity;
+        existing.lineTotalPaise += line.lineTotalPaise;
+      } else {
+        const copy = { ...line };
+        byPrice.set(key, copy);
+        combined.push(copy);
+      }
+    }
+    return combined;
+  }
+
+  async function editCustomerOrder(id, uid, input, preview = false) {
+    const ref = orders.doc(id);
+    const commit = () => firestore.runTransaction(async (transaction) => {
+      const order = await ownedOrder(ref, transaction, uid);
+      if (!preview && typeof input?.quoteKey === 'string' && order.last_customer_edit_quote === input.quoteKey &&
+        orderRevision(order) === input.revision + 1) return { order: { ...order, id } };
+      checkCustomerChange(order, input?.revision);
+      const workspace = workspaceOfRecord(order);
+      const guard = await requireActive(workspace, transaction);
+      const { kept, released, additions } = changedLines(order, input);
+      const stock = await loadOrderStock(workspace, transaction, released, additions);
+      const newItems = additions.map((item) => {
+        const { product, archived } = stock.get(item.productId);
+        if (archived || !isPublished(workspace, product)) conflict('An item is no longer available from this shop.');
+        return pricedItem(workspace, product, item);
+      });
+      const items = combineOrderItems([...kept, ...newItems]);
+      const coupon = order.checkout_coupon_code ?? (order.receipt.discountPaise === 20000 ? 'HAJIPUR10' : '');
+      const totals = orderTotals(items, workspace, coupon);
+      const quoteKey = hash(JSON.stringify([id, input.revision, items, totals]));
+      const receipt = { ...order.receipt, ...totals };
+      const next = { ...order, items, receipt, total_amount: totals.totalPaise / 100,
+        discount_amount: totals.discountPaise / 100, cut_state: items.some((item) => item.cutLengthCm !== undefined) ? 'reserved' : null };
+      if (preview) return { order: { ...next, id }, quoteKey };
+      if (input.quoteKey !== quoteKey) throw new HttpError(409, 'Stock or prices changed. Review the latest total.', 'ORDER_QUOTE_CHANGED');
+
+      const details = checkoutDetails({
+        items, address: order.shipping_address, customerName: order.customer_name, customerPhone: order.customer_phone,
+        sellerId: workspace, paymentMethod: order.payment_method, couponCode: coupon,
+        expectedTotalPaise: totals.totalPaise, deliveryLocation: order.delivery_location,
+      }, {});
+      const fingerprint = hash(JSON.stringify(details));
+      const match = matchRefFor(uid, fingerprint);
+      await transaction.get(match);
+      Object.assign(next, {
+        edited_checkout_fingerprint: fingerprint,
+        checkout_coupon_code: coupon,
+        order_revision: orderRevision(order) + 1,
+        last_customer_edit_quote: quoteKey,
+        customer_change: 'edited',
+      });
+      await guard?.();
+      for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
+      await transaction.set(ref, next);
+      await transaction.set(match, { order_id: id });
+      return { order: { ...next, id } };
+    });
+    try {
+      return await commit();
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      return commit();
+    }
+  }
+
+  async function cancelCustomerOrder(id, uid, revision) {
+    const ref = orders.doc(id);
+    return firestore.runTransaction(async (transaction) => {
+      const order = await ownedOrder(ref, transaction, uid);
+      if (order.order_status === 'Cancelled') return { ...order, id };
+      checkCustomerChange(order, revision);
+      const stock = await loadOrderStock(workspaceOfRecord(order), transaction, order.items);
+      const next = { ...order, order_status: 'Cancelled', stock_state: 'released', cut_state: null,
+        order_revision: orderRevision(order) + 1, customer_change: 'cancelled' };
+      for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
+      await transaction.set(ref, next);
+      return { ...next, id };
+    });
+  }
+
+  async function updateStatus(id, status, workspace, takeover, { correction, expectedRevision } = {}) {
     const ref = orders.doc(id);
     return firestore.runTransaction(async (transaction) => {
       const suspended = takeover ? await requireSuspended(takeover.merchantId, transaction) : null;
@@ -238,6 +430,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       if (correction && !canVoidUnfulfilledOrder(order)) {
         throw new HttpError(409, 'Only unpaid, undispatched orders with uncut stock can be voided here.');
       }
+      if (expectedRevision !== undefined) checkRevision(order, expectedRevision);
       const previousStatus = order.order_status;
       if (takeover && ['Cancelled', 'Delivered'].includes(order.order_status)) {
         throw new HttpError(409, 'Only open orders are available for Admin takeover.');
@@ -262,20 +455,18 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       if (!cutAction && order.stock_state === 'reserved' && (order.order_status === 'Delivered' || (shipStages.has(order.order_status) && !shipStages.has(status)))) {
         throw new HttpError(409, 'A dispatched order cannot return to an earlier stage.');
       }
-      const stock = new Map();
+      let stock = new Map();
       if (status === 'Cancelled' && order.stock_state === 'reserved') {
         if (order.cut_state === 'cutting') throw new HttpError(409, 'Verify whether the fabric was cut before cancelling.');
         const restore = order.items.filter((item) => item.cutLengthCm === undefined || order.cut_state !== 'cut');
-        for (const productId of [...new Set(restore.map((item) => item.productId))].sort()) {
-          const row = await merchantWorkspace.loadProduct(workspace, productId, transaction, { includeArchived: true });
-          stock.set(productId, { ...row, product: structuredClone(row.product) });
-        }
-        for (const item of restore) {
-          releaseLine(stock.get(item.productId).product, item, (message) => { throw new HttpError(409, message); });
-        }
+        stock = await loadOrderStock(workspace, transaction, restore);
         order.stock_state = 'released';
       }
       if (!cutAction) order.order_status = status;
+      if (cutAction || fulfillmentStages.has(previousStatus) || fulfillmentStages.has(status)) {
+        order.customer_changes_locked = true;
+      }
+      order.order_revision = orderRevision(order) + 1;
       if (correction) {
         order.voided_at = new Date().toISOString();
         order.voided_previous_status = previousStatus;
@@ -298,8 +489,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     if (typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 500) {
       throw new HttpError(400, 'Enter a reason for voiding this order.');
     }
-    return updateStatus(id, 'Cancelled', workspace, undefined, { uid, orderNumber, reason: reason.trim() });
+    return updateStatus(id, 'Cancelled', workspace, undefined, { correction: { uid, orderNumber, reason: reason.trim() } });
   }
 
-  return { findCheckout, placeOrder, updateStatus, voidUnfulfilledOrder };
+  return { findCheckout, placeOrder, editCustomerOrder, cancelCustomerOrder, updateStatus, voidUnfulfilledOrder };
 }

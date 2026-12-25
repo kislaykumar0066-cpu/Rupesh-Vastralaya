@@ -8,6 +8,7 @@ import {
   MerchantProductDraft,
   MerchantProductEdit,
   OrderAction,
+  OrderEditInput,
   ProductCategory, 
   UserRole,
   StoreSettings,
@@ -114,7 +115,9 @@ interface ShopContextType {
 
   // Orders
   orders: Order[];
-  updateOrderStatus: (orderId: string, status: OrderAction) => void;
+  updateOrderStatus: (orderId: string, status: OrderAction, revision?: number) => void;
+  editCustomerOrder: (id: string, input: OrderEditInput, quoteKey: string) => Promise<void>;
+  cancelCustomerOrder: (id: string, revision: number) => Promise<void>;
   refreshOrdersFromFirestore: () => Promise<void>;
   retryOrderSheets: (orderId: string) => Promise<void>;
 
@@ -278,7 +281,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
           const account = await authApi.account();
           if (active) {
             setCurrentCustomer((current) => current ? { ...current, ...(account.profile || {}) } : account.profile);
-            setOrders(account.orders);
+            acceptOrderSnapshot(account.orders);
           }
         } else if (authRole === 'admin') {
           setMerchantDataState('loading');
@@ -286,7 +289,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
             authApi.orders(), authApi.customers(), authApi.merchantWorkspace(),
           ]);
           if (active) {
-            setOrders(orderResult.orders);
+            acceptOrderSnapshot(orderResult.orders);
             setCustomers(customerResult.customers);
             setMerchantProducts(workspace.products);
             setMerchantSettings(workspace.settings);
@@ -423,14 +426,42 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const latestOrders = useRef<Order[]>([]);
+  useEffect(() => { latestOrders.current = orders; }, [orders]);
+
+  const acceptOrderSnapshot = (snapshot: Order[]) => {
+    setOrders((current) => {
+      const byId = new Map(current.map((order) => [order.id, order]));
+      return snapshot.map((order) => {
+        const previous = byId.get(order.id);
+        return previous && (previous.revision ?? 0) > (order.revision ?? 0) ? previous : order;
+      });
+    });
+  };
+
+  const acceptOrderUpdate = (updated: Order) => {
+    setOrders((current) => current.map((order) => order.id === updated.id &&
+      (updated.revision ?? 0) >= (order.revision ?? 0) ? updated : order));
+  };
+
+  const acceptMerchantStock = (snapshot: Product[]) => {
+    setMerchantProducts((current) => {
+      const byId = new Map(current.map((product) => [product.id, product]));
+      return snapshot.map((product) => {
+        const previous = byId.get(product.id);
+        return previous && (previous.stockRevision ?? 0) > (product.stockRevision ?? 0) ? previous : product;
+      });
+    });
+  };
 
   // Firestore data is requested through authenticated same-origin API routes.
   const refreshOrdersFromFirestore = async () => {
     const result = await authApi.orders();
-    setOrders(result.orders);
+    acceptOrderSnapshot(result.orders);
     if (authRole === 'admin') {
-      const customerResult = await authApi.customers();
+      const [customerResult, workspace] = await Promise.all([authApi.customers(), authApi.merchantWorkspace()]);
       setCustomers(customerResult.customers);
+      acceptMerchantStock(workspace.products);
     }
   };
 
@@ -500,6 +531,47 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     if (open) requireCustomer('account');
     else setIsAccountOpenState(false);
   };
+
+  const watchingMerchantOrders = authRole === 'admin' && merchantDataState === 'ready' &&
+    ['orders', 'inventory', 'products'].includes(activeDashboardTab);
+  const watchingCustomerOrders = authRole === 'customer' && isAccountOpen;
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !(watchingCustomerOrders || watchingMerchantOrders)) return;
+    const controller = new AbortController();
+    let loading = false;
+    let refreshInventory = false;
+    const sync = async () => {
+      if (loading || document.visibilityState !== 'visible') return;
+      loading = true;
+      try {
+        const result = await authApi.orders(controller.signal);
+        if (controller.signal.aborted) return;
+        const known = new Map(latestOrders.current.map((order) => [order.id, order.revision ?? 0]));
+        refreshInventory ||= watchingMerchantOrders && result.orders.some((order) =>
+          order.customerChange && (order.revision ?? 0) > (known.get(order.id) ?? 0));
+        acceptOrderSnapshot(result.orders);
+        if (refreshInventory) {
+          const workspace = await authApi.merchantWorkspace(controller.signal);
+          if (!controller.signal.aborted) acceptMerchantStock(workspace.products);
+          refreshInventory = false;
+        }
+      } catch {
+        // The next refresh will retry while this view is open.
+      } finally {
+        loading = false;
+      }
+    };
+    void sync();
+    const timer = window.setInterval(sync, 15_000);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [authStatus, authEmail, watchingCustomerOrders, watchingMerchantOrders]);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -622,12 +694,27 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const updateStock = (id: string, delta: -1 | 1) => updateProduct(id, { stockDelta: delta });
 
   // Orders
-  const updateOrderStatus = async (orderId: string, status: OrderAction) => {
+  const editCustomerOrder = async (id: string, input: OrderEditInput, quoteKey: string) => {
+    const { order } = await authApi.editCustomerOrder(id, input, quoteKey);
+    acceptOrderUpdate(order);
+    void refreshCatalog().catch(() => {});
+    showToast('Order changes saved.', 'success');
+  };
+
+  const cancelCustomerOrder = async (id: string, revision: number) => {
+    const { order } = await authApi.cancelCustomerOrder(id, revision);
+    acceptOrderUpdate(order);
+    void refreshCatalog().catch(() => {});
+    showToast('Order cancelled.', 'success');
+  };
+
+  const updateOrderStatus = async (orderId: string, status: OrderAction, revision?: number) => {
     try {
-      const result = await authApi.updateOrderStatus(orderId, status);
-      setOrders((prev) => prev.map((order) => order.id === orderId ? result.order : order));
+      const result = await authApi.updateOrderStatus(orderId, status, revision);
+      acceptOrderUpdate(result.order);
       showToast(`Order status updated to "${status}"`, 'info');
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'ORDER_CHANGED') void refreshOrdersFromFirestore().catch(() => {});
       showToast(error instanceof Error ? error.message : 'Order status could not be updated.', 'warning');
     }
   };
@@ -635,7 +722,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const retryOrderSheets = async (id: string) => {
     try {
       const { order } = await authApi.retryOrderSheets(id);
-      setOrders((previous) => previous.map((entry) => entry.id === id ? order : entry));
+      acceptOrderUpdate(order);
       const synced = order.sheetsStatus === 'synced';
       showToast(synced ? 'Order exported to Google Sheets.' : 'Sheets export is pending. Try again shortly.', synced ? 'success' : 'warning');
     } catch (error) {
@@ -762,6 +849,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         placeOrder,
         orders,
         updateOrderStatus,
+        editCustomerOrder,
+        cancelCustomerOrder,
         refreshOrdersFromFirestore,
         retryOrderSheets,
         customers,

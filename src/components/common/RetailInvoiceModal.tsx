@@ -6,7 +6,8 @@ const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' 
 const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
 export function RetailInvoiceModal() {
-  const { activeInvoiceOrder: order, setActiveInvoiceOrder, storeSettings } = useShop();
+  const { activeInvoiceOrder, orders, setActiveInvoiceOrder, storeSettings } = useShop();
+  const order = orders.find((entry) => entry.id === activeInvoiceOrder?.id) ?? activeInvoiceOrder;
   if (!order) return null;
 
   const receipt = order.receipt;
@@ -57,7 +58,7 @@ export function RetailInvoiceModal() {
             <div>
               <h3 className="font-semibold text-slate-950">Payment</h3>
               <p>{order.paymentMethod}</p>
-              <p>{order.paymentStatus}</p>
+              <p>{order.orderStatus === 'Cancelled' ? 'No payment due' : order.paymentStatus}</p>
             </div>
           </div>
 

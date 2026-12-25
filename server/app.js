@@ -9,7 +9,7 @@ import { createFirebaseAdmin } from './firebaseAdmin.js';
 import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
 import { createMerchantOnboarding } from './merchantOnboarding.js';
 import { createNativeMerchantAuth } from './nativeMerchantAuth.js';
-import { createOrderService, isVisibleOrder } from './orderService.js';
+import { createOrderService, customerCanChangeOrder, isVisibleOrder, orderRevision } from './orderService.js';
 import { createOrderSheetExport } from './orderSheetExport.js';
 import starterProducts from './starterCatalog.json' with { type: 'json' };
 
@@ -419,6 +419,9 @@ export function createApp({
       paymentMethod: row.payment_method || 'Cash on Delivery',
       paymentStatus: row.payment_status || 'Pending',
       orderStatus: row.order_status || 'Order Placed',
+      revision: orderRevision(row),
+      canCustomerChange: customerCanChangeOrder(row),
+      customerChange: row.customer_change || undefined,
       deliveryDateEstimated: row.delivery_date || '2-3 Business Days',
       receipt: row.receipt || undefined,
       sheetsStatus: row.sheets_status || undefined,
@@ -646,6 +649,24 @@ export function createApp({
     } catch (error) { next(error); }
   });
 
+  const requireCustomer = (req, res, next) => {
+    if (req.auth.role !== 'customer') return res.status(403).json({ error: 'Customer account access required.' });
+    next();
+  };
+  const orderChangeLimiter = rateLimit({ ...rateLimitOptions, windowMs: 15 * 60 * 1000, limit: 60 });
+  app.post('/api/account/orders/:id/edit-preview', orderChangeLimiter, requireAuth, requireCustomer, async (req, res) => {
+    const { order, quoteKey } = await orderService.editCustomerOrder(req.params.id, req.auth.uid, req.body, true);
+    res.json({ order: mapOrder(order), quoteKey });
+  });
+  app.patch('/api/account/orders/:id', orderChangeLimiter, requireAuth, requireCustomer, async (req, res) => {
+    const { order } = await orderService.editCustomerOrder(req.params.id, req.auth.uid, req.body);
+    res.json({ order: mapOrder(order) });
+  });
+  app.post('/api/account/orders/:id/cancel', orderChangeLimiter, requireAuth, requireCustomer, async (req, res) => {
+    const order = await orderService.cancelCustomerOrder(req.params.id, req.auth.uid, req.body?.revision);
+    res.json({ order: mapOrder(order) });
+  });
+
   app.get('/api/admin/customers', requireMerchantAuth, requireAdmin, async (req, res, next) => {
     try {
       if (req.auth.workspace === PRIMARY_WORKSPACE) {
@@ -696,7 +717,8 @@ export function createApp({
   app.patch('/api/admin/orders/:id/status', requireMerchantAuth, requireAdmin, async (req, res) => {
     const status = req.body?.status;
     if (!orderStatuses.has(status)) throw new HttpError(400, 'Invalid order action.');
-    res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace), true) });
+    res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace,
+      undefined, { expectedRevision: req.body?.revision }), true) });
   });
 
   app.get('/api/platform/merchants/:merchantId/orders', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {

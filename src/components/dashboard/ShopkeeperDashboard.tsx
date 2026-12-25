@@ -409,8 +409,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   });
 
   // Calculate high-level metrics
-  const totalRevenue = orders.reduce((sum, o) => sum + o.totalAmount, 0);
-  const totalItemsSold = orders.reduce((sum, o) => sum + o.items.reduce((iSum, i) => iSum + i.quantity, 0), 0);
+  const salesOrders = orders.filter((order) => order.orderStatus !== 'Cancelled');
+  const totalRevenue = salesOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+  const totalItemsSold = salesOrders.reduce((sum, o) => sum + o.items.reduce((iSum, i) => iSum + i.quantity, 0), 0);
   const lowStockProducts = products.filter((p) => p.stockCount <= 12);
   const totalInventoryUnits = products.reduce((sum, p) => sum + p.stockCount, 0);
 
@@ -1512,8 +1513,13 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   type="button"
                   onClick={async () => {
                     setIsRefreshingOrders(true);
-                    await refreshOrdersFromFirestore();
-                    setTimeout(() => setIsRefreshingOrders(false), 500);
+                    try {
+                      await refreshOrdersFromFirestore();
+                    } catch (error) {
+                      showToast(error instanceof Error ? error.message : 'Orders could not be refreshed.', 'warning');
+                    } finally {
+                      setIsRefreshingOrders(false);
+                    }
                   }}
                   disabled={isRefreshingOrders}
                   className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors"
@@ -1548,6 +1554,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         Placed on: {o.date} &bull; Mode: <strong className="text-slate-700">{o.paymentMethod}</strong>
                       </p>
+                      {o.customerChange && <p className="mt-1 text-xs font-semibold text-slate-700">
+                        {o.customerChange === 'cancelled' ? 'Cancelled by customer' : 'Updated by customer'}
+                      </p>}
                     </div>
 
                     {/* Order actions */}
@@ -1572,7 +1581,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                         <select
                           value=""
                           aria-label="Order action"
-                          onChange={(e) => { if (e.target.value) void updateOrderStatus(o.id, e.target.value as OrderAction); }}
+                          onChange={(e) => { if (e.target.value) void updateOrderStatus(o.id, e.target.value as OrderAction, o.revision); }}
                           className={`px-3 py-1.5 rounded-xl font-bold text-xs border focus:outline-none cursor-pointer ${
                             o.orderStatus === 'Delivered'
                               ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -1601,11 +1610,14 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                           <div className="flex-1 min-w-0">
                             <p className="font-bold text-slate-900 truncate">{it.productName}</p>
                             <p className="text-[11px] text-slate-500">
-                              Qty: {it.quantity} &bull; Size: {it.selectedSize} &bull; Color: {it.selectedColor}
+                              {it.cutLengthCm === undefined ? `Qty: ${it.quantity}` : cutMetres(it.cutLengthCm)}
+                              {it.selectedSize && ` · Size ${it.selectedSize}`}
+                              {it.selectedColor && ` · Colour ${it.selectedColor}`}
+                              {it.rollLabel && ` · ${it.rollLabel}`}
                             </p>
                           </div>
                           <span className="font-black text-slate-900">
-                            ₹{(it.price * it.quantity).toLocaleString('en-IN')}
+                            ₹{((it.lineTotalPaise ?? Math.round(it.price * it.quantity * 100)) / 100).toLocaleString('en-IN')}
                           </span>
                         </div>
                       ))}
@@ -1618,8 +1630,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       {o.deliveryLocation && <a href={deliveryMapUrl(o.deliveryLocation)} target="_blank" rel="noreferrer"
                         className="mt-1 inline-block font-semibold text-brand-700 underline">View delivery pin</a>}
                       <div className="pt-2 border-t border-slate-100 flex justify-between font-bold text-slate-900 text-xs">
-                        <span>Total Paid/Payable:</span>
-                        <span className="text-brand-600">₹{o.totalAmount.toLocaleString('en-IN')}</span>
+                        <span>{o.orderStatus === 'Cancelled' ? 'Payment due' : 'Total Paid/Payable:'}</span>
+                        <span className="text-brand-600">₹{(o.orderStatus === 'Cancelled' ? 0 : o.totalAmount).toLocaleString('en-IN')}</span>
                       </div>
                     </div>
                   </div>
@@ -1698,7 +1710,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
                 <span className="font-bold text-slate-500 uppercase tracking-wider block">Average Order Value (AOV)</span>
                 <p className="text-2xl font-black text-slate-900">
-                  ₹{Math.round(totalRevenue / Math.max(1, orders.length)).toLocaleString('en-IN')}
+                  ₹{Math.round(totalRevenue / Math.max(1, salesOrders.length)).toLocaleString('en-IN')}
                 </p>
                 <p className="text-slate-500 text-[11px]">Driven by high-value Banarasi sarees and wedding sherwanis</p>
               </div>

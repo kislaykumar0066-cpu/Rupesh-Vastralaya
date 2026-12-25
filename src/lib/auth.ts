@@ -8,7 +8,8 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import type { Customer, DeliveryCheck, DeliveryLocation, MerchantProductDraft, MerchantProductEdit, Order, OrderAction, Product, StoreSettings } from '../types';
+import type { Customer, DeliveryCheck, DeliveryLocation, MerchantProductDraft, MerchantProductEdit, Order, OrderAction,
+  OrderEditInput, OrderEditPreview, Product, StoreSettings } from '../types';
 import { auth, googleProvider } from './firebase';
 import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
 
@@ -236,16 +237,16 @@ export const authApi = {
     });
   },
 
-  async orders() {
-    return apiRequest<{ orders: Order[] }>('/api/orders');
+  async orders(signal?: AbortSignal) {
+    return apiRequest<{ orders: Order[] }>('/api/orders', { signal });
   },
 
   async customers() {
     return apiRequest<{ customers: Customer[] }>('/api/admin/customers');
   },
 
-  merchantWorkspace() {
-    return apiRequest<{ workspace: string; products: Product[]; settings: Partial<StoreSettings> }>('/api/merchant/workspace');
+  merchantWorkspace(signal?: AbortSignal) {
+    return apiRequest<{ workspace: string; products: Product[]; settings: Partial<StoreSettings> }>('/api/merchant/workspace', { signal });
   },
 
   listOnboardedMerchants() {
@@ -296,10 +297,28 @@ export const authApi = {
     return apiRequest<{ ok: boolean }>('/api/admin/sheets/test', { method: 'POST', body: '{}' });
   },
 
-  async updateOrderStatus(id: string, status: OrderAction) {
+  previewOrderEdit(id: string, input: OrderEditInput) {
+    return apiRequest<OrderEditPreview>('/api/account/orders/' + encodeURIComponent(id) + '/edit-preview', {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  },
+
+  editCustomerOrder(id: string, input: OrderEditInput, quoteKey: string) {
+    return apiRequest<{ order: Order }>('/api/account/orders/' + encodeURIComponent(id), {
+      method: 'PATCH', body: JSON.stringify({ ...input, quoteKey }),
+    });
+  },
+
+  cancelCustomerOrder(id: string, revision: number) {
+    return apiRequest<{ order: Order }>('/api/account/orders/' + encodeURIComponent(id) + '/cancel', {
+      method: 'POST', body: JSON.stringify({ revision }),
+    });
+  },
+
+  async updateOrderStatus(id: string, status: OrderAction, revision?: number) {
     return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/status', {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, revision }),
     });
   },
 
