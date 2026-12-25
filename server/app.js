@@ -422,6 +422,8 @@ export function createApp({
       revision: orderRevision(row),
       canCustomerChange: customerCanChangeOrder(row),
       customerChange: row.customer_change || undefined,
+      cancelledBy: row.cancelled_by || undefined,
+      cancellationRemark: row.cancellation_remark || undefined,
       deliveryDateEstimated: row.delivery_date || '2-3 Business Days',
       receipt: row.receipt || undefined,
       sheetsStatus: row.sheets_status || undefined,
@@ -663,7 +665,7 @@ export function createApp({
     res.json({ order: mapOrder(order) });
   });
   app.post('/api/account/orders/:id/cancel', orderChangeLimiter, requireAuth, requireCustomer, async (req, res) => {
-    const order = await orderService.cancelCustomerOrder(req.params.id, req.auth.uid, req.body?.revision);
+    const order = await orderService.cancelCustomerOrder(req.params.id, req.auth.uid, req.body?.revision, req.body?.remark);
     res.json({ order: mapOrder(order) });
   });
 
@@ -718,7 +720,7 @@ export function createApp({
     const status = req.body?.status;
     if (!orderStatuses.has(status)) throw new HttpError(400, 'Invalid order action.');
     res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace,
-      undefined, { expectedRevision: req.body?.revision }), true) });
+      undefined, { expectedRevision: req.body?.revision, remark: req.body?.remark }), true) });
   });
 
   app.get('/api/platform/merchants/:merchantId/orders', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {

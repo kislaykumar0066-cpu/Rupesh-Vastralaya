@@ -32,6 +32,14 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     return value.trim();
   }
 
+  function cancellationDetails(actor, remark) {
+    if (remark !== undefined && (typeof remark !== 'string' || remark.length > 500)) {
+      throw new HttpError(400, 'Enter a cancellation remark of up to 500 characters.');
+    }
+    const note = remark?.trim();
+    return { cancelled_by: actor, ...(note ? { cancellation_remark: note } : {}) };
+  }
+
   function checkoutDetails(input, user) {
     if (!input || !Array.isArray(input.items) || !input.items.length || input.items.length > 40 || !input.address) {
       throw new HttpError(400, 'Add items and a delivery address before placing the order.');
@@ -396,22 +404,23 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     }
   }
 
-  async function cancelCustomerOrder(id, uid, revision) {
+  async function cancelCustomerOrder(id, uid, revision, remark) {
     const ref = orders.doc(id);
     return firestore.runTransaction(async (transaction) => {
       const order = await ownedOrder(ref, transaction, uid);
       if (order.order_status === 'Cancelled') return { ...order, id };
       checkCustomerChange(order, revision);
+      const cancellation = cancellationDetails('customer', remark);
       const stock = await loadOrderStock(workspaceOfRecord(order), transaction, order.items);
       const next = { ...order, order_status: 'Cancelled', stock_state: 'released', cut_state: null,
-        order_revision: orderRevision(order) + 1, customer_change: 'cancelled' };
+        order_revision: orderRevision(order) + 1, customer_change: 'cancelled', ...cancellation };
       for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
       await transaction.set(ref, next);
       return { ...next, id };
     });
   }
 
-  async function updateStatus(id, status, workspace, takeover, { correction, expectedRevision } = {}) {
+  async function updateStatus(id, status, workspace, takeover, { correction, expectedRevision, remark } = {}) {
     const ref = orders.doc(id);
     return firestore.runTransaction(async (transaction) => {
       const suspended = takeover ? await requireSuspended(takeover.merchantId, transaction) : null;
@@ -430,6 +439,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       if (correction && !canVoidUnfulfilledOrder(order)) {
         throw new HttpError(409, 'Only unpaid, undispatched orders with uncut stock can be voided here.');
       }
+      const merchantCancellation = status === 'Cancelled' && !correction && !takeover;
+      if (merchantCancellation && order.order_status === 'Cancelled') return { ...order, id: ref.id };
       if (expectedRevision !== undefined) checkRevision(order, expectedRevision);
       const previousStatus = order.order_status;
       if (takeover && ['Cancelled', 'Delivered'].includes(order.order_status)) {
@@ -437,6 +448,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       }
       const cutAction = cutActions.has(status);
       if (!cutAction && order.order_status === status) return { ...order, id: ref.id };
+      if (merchantCancellation) Object.assign(order, cancellationDetails('merchant', remark));
       if (cutAction) {
         const transitions = {
           'Start cutting': ['reserved', 'cutting'],

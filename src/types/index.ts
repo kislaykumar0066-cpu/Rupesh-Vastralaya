@@ -138,6 +138,8 @@ export interface Order {
   revision?: number;
   canCustomerChange?: boolean;
   customerChange?: 'edited' | 'cancelled';
+  cancelledBy?: 'customer' | 'merchant';
+  cancellationRemark?: string;
   deliveryDateEstimated: string;
   sheetsStatus?: 'disabled' | 'pending' | 'sending' | 'failed' | 'synced';
   receipt?: {

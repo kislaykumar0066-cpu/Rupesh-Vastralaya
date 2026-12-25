@@ -49,6 +49,7 @@ import { actionsFor, cutMetres } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
 import { authApi } from '../../lib/auth';
 import { deliveryMapUrl } from '../common/DeliveryPointPicker';
+import { OrderCancellationDetails, OrderCancellationForm } from '../common/OrderCancellation';
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -154,6 +155,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   } = useShop();
 
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
   const [stockSavingId, setStockSavingId] = useState<string | null>(null);
 
@@ -1554,9 +1556,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         Placed on: {o.date} &bull; Mode: <strong className="text-slate-700">{o.paymentMethod}</strong>
                       </p>
-                      {o.customerChange && <p className="mt-1 text-xs font-semibold text-slate-700">
-                        {o.customerChange === 'cancelled' ? 'Cancelled by customer' : 'Updated by customer'}
-                      </p>}
+                      {o.orderStatus === 'Cancelled' ? <OrderCancellationDetails order={o} /> :
+                        o.customerChange === 'edited' && <p className="mt-1 text-xs font-semibold text-slate-700">Updated by customer</p>}
                     </div>
 
                     {/* Order actions */}
@@ -1581,7 +1582,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                         <select
                           value=""
                           aria-label="Order action"
-                          onChange={(e) => { if (e.target.value) void updateOrderStatus(o.id, e.target.value as OrderAction, o.revision); }}
+                          disabled={cancellingOrderId === o.id}
+                          onChange={(event) => {
+                            const action = event.target.value as OrderAction;
+                            if (action === 'Cancelled') setCancellingOrderId(o.id);
+                            else if (action) void updateOrderStatus(o.id, action, o.revision);
+                          }}
                           className={`px-3 py-1.5 rounded-xl font-bold text-xs border focus:outline-none cursor-pointer ${
                             o.orderStatus === 'Delivered'
                               ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -1600,6 +1606,12 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       </div>
                     </div>
                   </div>
+
+                  {cancellingOrderId === o.id && (
+                    <OrderCancellationForm order={o} canCancel={actionsFor(o).includes('Cancelled')}
+                      onClose={() => setCancellingOrderId((current) => current === o.id ? null : current)}
+                      onConfirm={(revision, remark) => updateOrderStatus(o.id, 'Cancelled', revision, remark)} />
+                  )}
 
                   {/* Order items and address breakdown */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-4">

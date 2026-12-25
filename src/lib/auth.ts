@@ -309,16 +309,16 @@ export const authApi = {
     });
   },
 
-  cancelCustomerOrder(id: string, revision: number) {
+  cancelCustomerOrder(id: string, revision: number, remark?: string) {
     return apiRequest<{ order: Order }>('/api/account/orders/' + encodeURIComponent(id) + '/cancel', {
-      method: 'POST', body: JSON.stringify({ revision }),
+      method: 'POST', body: JSON.stringify({ revision, remark }),
     });
   },
 
-  async updateOrderStatus(id: string, status: OrderAction, revision?: number) {
+  async updateOrderStatus(id: string, status: OrderAction, revision?: number, remark?: string) {
     return apiRequest<{ order: Order }>('/api/admin/orders/' + encodeURIComponent(id) + '/status', {
       method: 'PATCH',
-      body: JSON.stringify({ status, revision }),
+      body: JSON.stringify({ status, revision, remark }),
     });
   },
 

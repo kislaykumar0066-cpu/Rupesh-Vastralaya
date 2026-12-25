@@ -229,6 +229,26 @@ test('a customer reviews and saves quantity changes without repricing existing u
   assert.equal(isVisibleOrder(cancelled[0]), true);
 });
 
+test('customer and merchant cancellation accept optional remarks and keep the first cancellation on retries', async () => {
+  const { orders, stock } = setup();
+  for (const actor of ['customer', 'merchant']) {
+    for (const remark of [undefined, '   ', '  Item no longer needed.  ']) {
+      const { order } = await orders.placeOrder({ user, key: randomUUID(), input: checkout() });
+      const cancel = (note) => actor === 'customer' ?
+        orders.cancelCustomerOrder(order.id, user.uid, 0, note) :
+        orders.updateStatus(order.id, 'Cancelled', PRIMARY_WORKSPACE, undefined, { expectedRevision: 0, remark: note });
+      await assert.rejects(cancel('a'.repeat(501)), { status: 400 });
+      assert.equal(await stock(), 2);
+      const cancelled = await cancel(remark);
+      assert.equal(cancelled.cancelled_by, actor);
+      assert.equal(cancelled.cancellation_remark, remark?.trim() || undefined);
+      assert.equal(cancelled.order_status, 'Cancelled');
+      assert.deepEqual(await cancel('Changed remark on retry'), cancelled);
+      assert.equal(await stock(), 3);
+    }
+  }
+});
+
 test('guarded order editing keeps stock and shipment consistent when a merchant starts fulfillment', async () => {
   const { orders, stock } = setup();
   const input = checkout();

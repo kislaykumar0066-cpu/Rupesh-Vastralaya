@@ -25,6 +25,7 @@ import {
 import { useShop } from '../../context/ShopContext';
 import { OrderStatus, Customer } from '../../types';
 import { CancelCustomerOrder, EditCustomerOrder } from './CustomerOrderChanges';
+import { OrderCancellationDetails } from '../common/OrderCancellation';
 
 const TRACKING_STEPS: { status: OrderStatus; label: string; desc: string }[] = [
   { status: 'Order Placed', label: 'Order Placed', desc: 'Received at Shubhai Chowk' },
@@ -320,7 +321,12 @@ export const CustomerAccountModal: React.FC = () => {
                                 </span>
                               </div>
 
-                              {order.orderStatus === 'Cancelled' ? <p className="text-xs text-slate-600">No payment is due.</p> :
+                              {order.orderStatus === 'Cancelled' ? (
+                                <>
+                                  <p className="text-xs text-slate-600">No payment is due.</p>
+                                  <OrderCancellationDetails order={order} />
+                                </>
+                              ) :
                               <div className="grid grid-cols-4 gap-2 pt-2">
                                 {TRACKING_STEPS.map((step, idx) => {
                                   const isCompleted = stepIdx >= idx;

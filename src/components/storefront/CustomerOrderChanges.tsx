@@ -3,6 +3,7 @@ import { useShop } from '../../context/ShopContext';
 import { ApiError, authApi } from '../../lib/auth';
 import { canOrderCut, cutMetres, orderQuantityLimit, PRIMARY_SHOP, selectionLabel, sellerIdOf } from '../../lib/marketplace';
 import type { Order, OrderEditInput, OrderEditPreview, OrderSelection, Product } from '../../types';
+import { OrderCancellationForm } from '../common/OrderCancellation';
 
 const inputClass = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm';
 const buttonClass = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-800 disabled:opacity-50';
@@ -215,37 +216,13 @@ export function EditCustomerOrder({ order, onClose }: OrderChangeProps) {
 
 export function CancelCustomerOrder({ order, onClose }: OrderChangeProps) {
   const { cancelCustomerOrder, refreshOrdersFromFirestore } = useShop();
-  const [revision] = useState(order.revision ?? 0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const stale = (order.revision ?? 0) !== revision || !order.canCustomerChange;
-
-  async function cancel() {
-    if (busy || stale) return;
-    setBusy(true);
-    setError('');
-    try {
-      await cancelCustomerOrder(order.id, revision);
-      onClose();
-    } catch (failure) {
-      void refreshOrdersFromFirestore().catch(() => {});
-      setError(failure instanceof Error ? failure.message : 'The order could not be cancelled. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section aria-label="Cancel Order" className="space-y-2 border-t border-rose-200 bg-rose-50 p-4 text-xs">
-      <h4 className="font-bold text-slate-900">Cancel order {order.orderNumber}?</h4>
-      <p className="text-slate-700">{stale ? 'This order changed. Review its current status before trying again.' :
-        'All items in this order will be cancelled. You can still see it in My Orders.'}</p>
-      {error && <p role="alert" className="font-semibold text-rose-700">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{stale ? 'Close' : 'Keep order'}</button>
-        <button type="button" className="min-h-9 rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
-          disabled={busy || stale} onClick={() => void cancel()}>{busy ? 'Cancelling…' : 'Confirm cancellation'}</button>
-      </div>
-    </section>
-  );
+  return <OrderCancellationForm order={order} canCancel={Boolean(order.canCustomerChange)} onClose={onClose}
+    onConfirm={async (revision, remark) => {
+      try {
+        await cancelCustomerOrder(order.id, revision, remark);
+      } catch (failure) {
+        void refreshOrdersFromFirestore().catch(() => {});
+        throw failure;
+      }
+    }} />;
 }

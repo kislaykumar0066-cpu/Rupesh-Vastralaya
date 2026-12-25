@@ -115,9 +115,9 @@ interface ShopContextType {
 
   // Orders
   orders: Order[];
-  updateOrderStatus: (orderId: string, status: OrderAction, revision?: number) => void;
+  updateOrderStatus: (orderId: string, status: OrderAction, revision?: number, remark?: string) => Promise<boolean>;
   editCustomerOrder: (id: string, input: OrderEditInput, quoteKey: string) => Promise<void>;
-  cancelCustomerOrder: (id: string, revision: number) => Promise<void>;
+  cancelCustomerOrder: (id: string, revision: number, remark?: string) => Promise<void>;
   refreshOrdersFromFirestore: () => Promise<void>;
   retryOrderSheets: (orderId: string) => Promise<void>;
 
@@ -701,21 +701,23 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     showToast('Order changes saved.', 'success');
   };
 
-  const cancelCustomerOrder = async (id: string, revision: number) => {
-    const { order } = await authApi.cancelCustomerOrder(id, revision);
+  const cancelCustomerOrder = async (id: string, revision: number, remark?: string) => {
+    const { order } = await authApi.cancelCustomerOrder(id, revision, remark);
     acceptOrderUpdate(order);
     void refreshCatalog().catch(() => {});
     showToast('Order cancelled.', 'success');
   };
 
-  const updateOrderStatus = async (orderId: string, status: OrderAction, revision?: number) => {
+  const updateOrderStatus = async (orderId: string, status: OrderAction, revision?: number, remark?: string) => {
     try {
-      const result = await authApi.updateOrderStatus(orderId, status, revision);
+      const result = await authApi.updateOrderStatus(orderId, status, revision, remark);
       acceptOrderUpdate(result.order);
       showToast(`Order status updated to "${status}"`, 'info');
+      return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ORDER_CHANGED') void refreshOrdersFromFirestore().catch(() => {});
       showToast(error instanceof Error ? error.message : 'Order status could not be updated.', 'warning');
+      return false;
     }
   };
 
