@@ -33,7 +33,7 @@ export function OrderCancellationForm({ order, canCancel, onClose, onConfirm }: 
       <h4 className="font-bold text-slate-900">Cancel order {order.orderNumber}?</h4>
       {stale ? <p className="text-slate-700">This order changed. Review its current status before trying again.</p> : (
         <>
-          <p className="text-slate-700">All items in this order will be cancelled. The order will stay in the order history.</p>
+          <p className="text-slate-700">All items in this order will be cancelled. The customer can see the cancelled order in My Orders for three days.</p>
           <label className="block max-w-lg font-semibold text-slate-800">
             Cancellation remarks (optional)
             <textarea rows={2} maxLength={500} value={remark} disabled={busy}

@@ -1,5 +1,5 @@
 import { cutMetres, selectionLabel } from '../../lib/marketplace';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { 
   X, 
   User, 
@@ -13,6 +13,7 @@ import {
   FileText,
   CheckCircle2,
   Check,
+  ChevronDown,
   Clock,
   Sparkles,
   ShieldCheck,
@@ -23,8 +24,8 @@ import {
   ShoppingBag
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { OrderStatus, Customer } from '../../types';
-import { CancelCustomerOrder, EditCustomerOrder } from './CustomerOrderChanges';
+import type { Order, OrderStatus } from '../../types';
+import { CancelCustomerOrder } from './CancelCustomerOrder';
 import { OrderCancellationDetails } from '../common/OrderCancellation';
 
 const TRACKING_STEPS: { status: OrderStatus; label: string; desc: string }[] = [
@@ -54,6 +55,122 @@ const getStepIndex = (status: OrderStatus): number => {
   }
 };
 
+const orderStatusStyle = (status: OrderStatus) => status === 'Cancelled'
+  ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-brand-100 bg-brand-50 text-brand-600';
+
+function CustomerOrderDetails({ order }: { order: Order }) {
+  const { setActiveInvoiceOrder } = useShop();
+  const [isCancelling, setIsCancelling] = useState(false);
+  const stepIdx = getStepIndex(order.orderStatus);
+  const statusStyle = orderStatusStyle(order.orderStatus);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-y border-slate-100 px-4 py-3 text-xs">
+        <div>
+          <span className="text-slate-400 text-[10px] uppercase font-bold block">Payment</span>
+          <span className={`font-semibold ${order.paymentStatus === 'Paid' ? 'text-emerald-700' : 'text-amber-700'}`}>
+            {order.paymentMethod}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setActiveInvoiceOrder(order)}
+          className="px-2.5 py-1 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+          title="Print order summary"
+        >
+          <FileText className="w-3.5 h-3.5 text-gold-300" />
+          <span>View E-Invoice</span>
+        </button>
+      </div>
+
+      {/* Tracking Progress Bar */}
+      <div className="p-4 sm:p-5 bg-white border-b border-slate-100">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-bold text-slate-700">Shipment Status:</span>
+          <span className={`rounded-full border px-2 py-0.5 font-black ${statusStyle}`}>
+            {order.orderStatus}
+          </span>
+        </div>
+
+        {order.orderStatus === 'Cancelled' ? (
+          <>
+            <p className="text-xs text-slate-600">No payment is due.</p>
+            <OrderCancellationDetails order={order} />
+          </>
+        ) : (
+          <div className="grid grid-cols-4 gap-2 pt-2">
+            {TRACKING_STEPS.map((step, idx) => {
+              const isCompleted = stepIdx >= idx;
+              const isCurrent = stepIdx === idx;
+
+              return (
+                <div key={step.status} className="text-center relative">
+                  <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
+                    isCompleted
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'bg-slate-100 text-slate-400 border border-slate-200'
+                  } ${isCurrent ? 'ring-2 ring-emerald-300 animate-pulse' : ''}`}>
+                    {isCompleted ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                  </div>
+                  <p className={`text-[11px] font-bold mt-1.5 ${isCompleted ? 'text-slate-900' : 'text-slate-400'}`}>
+                    {step.label}
+                  </p>
+                  <p className="text-[9px] text-slate-400 hidden sm:block leading-tight">
+                    {step.desc}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {!order.canCustomerChange && ['Order Placed', 'Pending', 'Processing', 'Packed'].includes(order.orderStatus) && (
+          <p className="mt-2 text-xs text-slate-600">Contact the store for changes to this order.</p>
+        )}
+      </div>
+
+      {/* Items in this Order */}
+      <div className="p-4 divide-y divide-slate-100">
+        {order.items.map((item, idx) => (
+          <div key={idx} className="py-2 flex items-center justify-between gap-3 text-xs">
+            <div className="flex-1 min-w-0">
+              <p className="break-words font-bold text-slate-900">{item.productName}</p>
+              <p className="text-[11px] text-slate-500">
+                {selectionLabel(item.selectedSize, item.selectedColor)} · {item.cutLengthCm === undefined ? item.quantity + ' pcs' : cutMetres(item.cutLengthCm)}
+              </p>
+            </div>
+            <span className="font-bold text-slate-900 shrink-0">
+              ₹{(item.lineTotalPaise === undefined ? item.price * item.quantity : item.lineTotalPaise / 100).toLocaleString('en-IN')}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {order.orderStatus !== 'Cancelled' && <div className="px-4 py-2.5 bg-slate-50 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+        <span className="flex min-w-0 items-center gap-1">
+          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+          <span className="break-words">
+            {order.shippingAddress.street}, {order.shippingAddress.city} - {order.shippingAddress.pincode}
+          </span>
+        </span>
+        <span className="text-emerald-700 font-bold shrink-0">
+          Free Doorstep Delivery
+        </span>
+      </div>}
+      {isCancelling ? (
+        <CancelCustomerOrder order={order} onClose={() => setIsCancelling(false)} />
+      ) : order.canCustomerChange && (
+        <div className="flex justify-end border-t border-slate-100 px-4 py-3">
+          <button type="button" onClick={() => setIsCancelling(true)}
+            className="min-h-9 rounded-lg border border-rose-200 px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50">
+            Cancel Order
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export const CustomerAccountModal: React.FC = () => {
   const { 
     isAccountOpen, 
@@ -63,7 +180,6 @@ export const CustomerAccountModal: React.FC = () => {
     products, 
     toggleWishlist, 
     setSelectedProduct,
-    setActiveInvoiceOrder,
     currentCustomer,
     logout,
     refreshOrdersFromFirestore,
@@ -73,9 +189,24 @@ export const CustomerAccountModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'orders' | 'profile' | 'addresses' | 'wishlist'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [orderAction, setOrderAction] = useState<{ id: string; kind: 'edit' | 'cancel' } | null>(null);
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [, setOrderListTime] = useState(Date.now);
+  const orderDetailsPrefix = useId();
+  const now = Date.now();
+  const displayedOrders = orders.filter((order) => (order.customerVisibleUntil ?? Infinity) > now);
+  const nextExpiry = displayedOrders.reduce((earliest, order) => Math.min(earliest, order.customerVisibleUntil ?? Infinity), Infinity);
+
+  // Update the list and count at expiry even when the account stays open.
   useEffect(() => {
-    if (!isAccountOpen || activeTab !== 'orders') setOrderAction(null);
+    if (!isAccountOpen || !Number.isFinite(nextExpiry)) return;
+    const timeout = window.setTimeout(() => setOrderListTime(Date.now()), Math.max(0, nextExpiry - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [isAccountOpen, nextExpiry]);
+
+  useEffect(() => {
+    if (!isAccountOpen || activeTab !== 'orders') {
+      setExpandedOrderId(null);
+    }
   }, [isAccountOpen, activeTab]);
 
   if (!isAccountOpen || !currentCustomer) return null;
@@ -98,9 +229,6 @@ export const CustomerAccountModal: React.FC = () => {
     .slice(0, 2)
     .map((w) => w[0].toUpperCase())
     .join('') || 'RV';
-
-  // The server returns only orders owned by the authenticated Firebase user.
-  const displayedOrders = orders;
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -258,137 +386,41 @@ export const CustomerAccountModal: React.FC = () => {
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-2">
                       {displayedOrders.map((order) => {
-                        const stepIdx = getStepIndex(order.orderStatus);
+                        const isExpanded = expandedOrderId === order.id;
+                        const detailsId = orderDetailsPrefix + '-order-' + order.id;
+                        const statusStyle = orderStatusStyle(order.orderStatus);
+                        const total = '₹' + order.totalAmount.toLocaleString('en-IN');
 
                         return (
                           <div 
                             key={order.id} 
                             className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition-shadow"
                           >
-                            {/* Card Header */}
-                            <div className="p-3.5 sm:p-4 bg-slate-50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <div>
-                                <span className="text-slate-400 text-[10px] uppercase font-bold block">Order Number</span>
-                                <span className="font-mono font-bold text-brand-700">{order.orderNumber}</span>
-                              </div>
-                              <div>
-                                <span className="text-slate-400 text-[10px] uppercase font-bold block">Date</span>
-                                <span className="text-slate-700 font-medium">{order.date}</span>
-                              </div>
-                              <div>
-                                <span className="text-slate-400 text-[10px] uppercase font-bold block">Total Amount</span>
-                                <span className="font-bold text-slate-900">₹{order.totalAmount.toLocaleString('en-IN')}</span>
-                              </div>
-                              <div>
-                                <span className="text-slate-400 text-[10px] uppercase font-bold block">Payment</span>
-                                <span className={`font-semibold ${order.paymentStatus === 'Paid' ? 'text-emerald-700' : 'text-amber-700'}`}>
-                                  {order.paymentMethod}
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  onClick={() => setActiveInvoiceOrder(order)}
-                                  className="px-2.5 py-1 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
-                                  title="Print order summary"
-                                >
-                                  <FileText className="w-3.5 h-3.5 text-gold-300" />
-                                  <span>View E-Invoice</span>
-                                </button>
-                                {order.canCustomerChange && (
-                                  <>
-                                    <button type="button" onClick={() => setOrderAction({ id: order.id, kind: 'edit' })}
-                                      className="min-h-8 rounded-lg border border-brand-200 px-2.5 py-1 font-bold text-brand-700">
-                                      Edit Order
-                                    </button>
-                                    <button type="button" onClick={() => setOrderAction({ id: order.id, kind: 'cancel' })}
-                                      className="min-h-8 rounded-lg border border-rose-200 px-2.5 py-1 font-bold text-rose-700">
-                                      Cancel Order
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Tracking Progress Bar */}
-                            <div className="p-4 sm:p-5 bg-white border-b border-slate-100">
-                              <div className="mb-2 flex items-center justify-between text-xs">
-                                <span className="font-bold text-slate-700">Shipment Status:</span>
-                                <span className={`rounded-full border px-2 py-0.5 font-black ${order.orderStatus === 'Cancelled'
-                                  ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-brand-100 bg-brand-50 text-brand-600'}`}>
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-controls={detailsId}
+                              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} order ${order.orderNumber}, ${order.date}, ${total}, ${order.orderStatus}`}
+                              onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                              className="flex min-h-12 w-full items-center gap-2 bg-slate-50 px-3 py-2 text-left text-xs hover:bg-brand-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-brand-500 sm:gap-4 sm:px-4"
+                            >
+                              <span className="flex min-w-0 flex-1 flex-col gap-x-3 sm:flex-row sm:items-center">
+                                <span className="break-all font-mono font-bold text-brand-700 sm:break-normal">{order.orderNumber}</span>
+                                <span className="text-slate-600">{order.date}</span>
+                              </span>
+                              <span className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+                                <span className="whitespace-nowrap font-bold tabular-nums text-slate-900">{total}</span>
+                                <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold sm:text-xs ${statusStyle}`}>
                                   {order.orderStatus}
                                 </span>
-                              </div>
-
-                              {order.orderStatus === 'Cancelled' ? (
-                                <>
-                                  <p className="text-xs text-slate-600">No payment is due.</p>
-                                  <OrderCancellationDetails order={order} />
-                                </>
-                              ) :
-                              <div className="grid grid-cols-4 gap-2 pt-2">
-                                {TRACKING_STEPS.map((step, idx) => {
-                                  const isCompleted = stepIdx >= idx;
-                                  const isCurrent = stepIdx === idx;
-
-                                  return (
-                                    <div key={step.status} className="text-center relative">
-                                      <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
-                                        isCompleted
-                                          ? 'bg-emerald-600 text-white shadow'
-                                          : 'bg-slate-100 text-slate-400 border border-slate-200'
-                                      } ${isCurrent ? 'ring-2 ring-emerald-300 animate-pulse' : ''}`}>
-                                        {isCompleted ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-                                      </div>
-                                      <p className={`text-[11px] font-bold mt-1.5 ${isCompleted ? 'text-slate-900' : 'text-slate-400'}`}>
-                                        {step.label}
-                                      </p>
-                                      <p className="text-[9px] text-slate-400 hidden sm:block leading-tight">
-                                        {step.desc}
-                                      </p>
-                                    </div>
-                                  );
-                                })}
-                              </div>}
-                              {!order.canCustomerChange && ['Order Placed', 'Pending', 'Processing', 'Packed'].includes(order.orderStatus) && (
-                                <p className="mt-2 text-xs text-slate-600">Contact the store for changes to this order.</p>
-                              )}
-                            </div>
-
-                            {/* Items in this Order */}
-                            <div className="p-4 divide-y divide-slate-100">
-                              {order.items.map((item, idx) => (
-                                <div key={idx} className="py-2 flex items-center justify-between gap-3 text-xs">
-                                  <div className="flex-1 min-w-0">
-                                    <p className="font-bold text-slate-900 truncate">{item.productName}</p>
-                                    <p className="text-[11px] text-slate-500">
-                                      {selectionLabel(item.selectedSize, item.selectedColor)} · {item.cutLengthCm === undefined ? item.quantity + ' pcs' : cutMetres(item.cutLengthCm)}
-                                    </p>
-                                  </div>
-                                  <span className="font-bold text-slate-900 shrink-0">
-                                    ₹{(item.lineTotalPaise === undefined ? item.price * item.quantity : item.lineTotalPaise / 100).toLocaleString('en-IN')}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            {orderAction?.id === order.id && (orderAction.kind === 'edit' ?
-                              <EditCustomerOrder order={order} onClose={() => setOrderAction(null)} /> :
-                              <CancelCustomerOrder order={order} onClose={() => setOrderAction(null)} />)}
-
-                            {order.orderStatus !== 'Cancelled' && <div className="px-4 py-2.5 bg-slate-50 text-[11px] text-slate-500 flex items-center justify-between border-t border-slate-100">
-                              <span className="flex items-center gap-1 truncate">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">
-                                  {order.shippingAddress.street}, {order.shippingAddress.city} - {order.shippingAddress.pincode}
-                                </span>
                               </span>
-                              <span className="text-emerald-700 font-bold shrink-0">
-                                Free Doorstep Delivery
-                              </span>
-                            </div>}
-
+                              <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-brand-700 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                            </button>
+                            <div id={detailsId} hidden={!isExpanded}>
+                              {isExpanded && <CustomerOrderDetails order={order} />}
+                            </div>
                           </div>
                         );
                       })}

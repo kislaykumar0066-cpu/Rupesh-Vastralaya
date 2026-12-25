@@ -12,6 +12,14 @@ const cutActions = new Set(['Start cutting', 'Confirm cut', 'Confirm uncut']);
 const fulfillmentStages = new Set(['Processing', 'Packed', ...shipStages]);
 const optionKey = (item) => JSON.stringify([item.productId, item.selectedSize, item.selectedColor]);
 export const isVisibleOrder = (order) => Boolean(order && !order.voided_at);
+const cancelledOrderVisibilityMs = 3 * 24 * 60 * 60 * 1000;
+export function customerOrderExpiresAt(order) {
+  if (order.order_status !== 'Cancelled') return undefined;
+  // Older cancellations did not record their own timestamp.
+  const timestamp = Date.parse(order.cancelled_at ?? order.created_at);
+  return Number.isFinite(timestamp) ? timestamp + cancelledOrderVisibilityMs : 0;
+}
+
 export const orderRevision = (order) => order.order_revision ?? 0;
 export const customerCanChangeOrder = (order) => isVisibleOrder(order) &&
   order.stock_state === 'reserved' && order.payment_status === 'Cash on Delivery' &&
@@ -412,7 +420,8 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       checkCustomerChange(order, revision);
       const cancellation = cancellationDetails('customer', remark);
       const stock = await loadOrderStock(workspaceOfRecord(order), transaction, order.items);
-      const next = { ...order, order_status: 'Cancelled', stock_state: 'released', cut_state: null,
+      const next = { ...order, order_status: 'Cancelled', cancelled_at: new Date().toISOString(),
+        stock_state: 'released', cut_state: null,
         order_revision: orderRevision(order) + 1, customer_change: 'cancelled', ...cancellation };
       for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
       await transaction.set(ref, next);
@@ -475,6 +484,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
         order.stock_state = 'released';
       }
       if (!cutAction) order.order_status = status;
+      if (status === 'Cancelled') order.cancelled_at = new Date().toISOString();
       if (cutAction || fulfillmentStages.has(previousStatus) || fulfillmentStages.has(status)) {
         order.customer_changes_locked = true;
       }

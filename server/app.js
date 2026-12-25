@@ -9,7 +9,7 @@ import { createFirebaseAdmin } from './firebaseAdmin.js';
 import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
 import { createMerchantOnboarding } from './merchantOnboarding.js';
 import { createNativeMerchantAuth } from './nativeMerchantAuth.js';
-import { createOrderService, customerCanChangeOrder, isVisibleOrder, orderRevision } from './orderService.js';
+import { createOrderService, customerCanChangeOrder, customerOrderExpiresAt, isVisibleOrder, orderRevision } from './orderService.js';
 import { createOrderSheetExport } from './orderSheetExport.js';
 import starterProducts from './starterCatalog.json' with { type: 'json' };
 
@@ -424,6 +424,7 @@ export function createApp({
       customerChange: row.customer_change || undefined,
       cancelledBy: row.cancelled_by || undefined,
       cancellationRemark: row.cancellation_remark || undefined,
+      customerVisibleUntil: customerOrderExpiresAt(row),
       deliveryDateEstimated: row.delivery_date || '2-3 Business Days',
       receipt: row.receipt || undefined,
       sheetsStatus: row.sheets_status || undefined,
@@ -463,7 +464,9 @@ export function createApp({
   };
   const getOrdersForUser = async (user) => {
     await linkVerifiedLegacyRecords(user);
-    const orders = snapshotRows(await ordersCollection.where('firebase_uid', '==', user.uid).get()).filter(isVisibleOrder);
+    const rows = snapshotRows(await ordersCollection.where('firebase_uid', '==', user.uid).get());
+    const now = Date.now();
+    const orders = rows.filter((row) => isVisibleOrder(row) && (customerOrderExpiresAt(row) ?? Infinity) > now);
     return sortNewest(orders).map((row) => mapOrder(row));
   };
   const findOrCreateCustomerDoc = async (user) => {

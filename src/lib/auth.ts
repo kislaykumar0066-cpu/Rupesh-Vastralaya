@@ -9,7 +9,7 @@ import {
   type User,
 } from 'firebase/auth';
 import type { Customer, DeliveryCheck, DeliveryLocation, MerchantProductDraft, MerchantProductEdit, Order, OrderAction,
-  OrderEditInput, OrderEditPreview, Product, StoreSettings } from '../types';
+  Product, StoreSettings } from '../types';
 import { auth, googleProvider } from './firebase';
 import { isMerchantPath, MERCHANT_CALLBACK } from './merchantRoute';
 
@@ -295,18 +295,6 @@ export const authApi = {
 
   async testSheets() {
     return apiRequest<{ ok: boolean }>('/api/admin/sheets/test', { method: 'POST', body: '{}' });
-  },
-
-  previewOrderEdit(id: string, input: OrderEditInput) {
-    return apiRequest<OrderEditPreview>('/api/account/orders/' + encodeURIComponent(id) + '/edit-preview', {
-      method: 'POST', body: JSON.stringify(input),
-    });
-  },
-
-  editCustomerOrder(id: string, input: OrderEditInput, quoteKey: string) {
-    return apiRequest<{ order: Order }>('/api/account/orders/' + encodeURIComponent(id), {
-      method: 'PATCH', body: JSON.stringify({ ...input, quoteKey }),
-    });
   },
 
   cancelCustomerOrder(id: string, revision: number, remark?: string) {

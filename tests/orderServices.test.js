@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createMerchantWorkspace, PRIMARY_WORKSPACE } from '../server/merchantWorkspace.js';
-import { COD, createOrderService, isVisibleOrder } from '../server/orderService.js';
+import { COD, createOrderService, customerOrderExpiresAt, isVisibleOrder } from '../server/orderService.js';
 import { createOrderSheetExport } from '../server/orderSheetExport.js';
 
 class HttpError extends Error {
@@ -239,13 +239,27 @@ test('customer and merchant cancellation accept optional remarks and keep the fi
         orders.updateStatus(order.id, 'Cancelled', PRIMARY_WORKSPACE, undefined, { expectedRevision: 0, remark: note });
       await assert.rejects(cancel('a'.repeat(501)), { status: 400 });
       assert.equal(await stock(), 2);
+      const beforeCancellation = Date.now();
       const cancelled = await cancel(remark);
       assert.equal(cancelled.cancelled_by, actor);
       assert.equal(cancelled.cancellation_remark, remark?.trim() || undefined);
       assert.equal(cancelled.order_status, 'Cancelled');
+      const timestamp = Date.parse(cancelled.cancelled_at);
+      assert.ok(timestamp >= beforeCancellation && timestamp <= Date.now());
       assert.deepEqual(await cancel('Changed remark on retry'), cancelled);
       assert.equal(await stock(), 3);
     }
+  }
+});
+
+test('cancelled order visibility runs for three days from cancellation and supports older records', () => {
+  const created_at = '2026-12-20T12:00:00.000Z';
+  const cancelled_at = '2026-12-25T12:00:00.000Z';
+  assert.equal(customerOrderExpiresAt({ order_status: 'Cancelled', created_at, cancelled_at }), Date.parse('2026-12-28T12:00:00.000Z'));
+  assert.equal(customerOrderExpiresAt({ order_status: 'Cancelled', created_at }), Date.parse('2026-12-23T12:00:00.000Z'));
+  assert.equal(customerOrderExpiresAt({ order_status: 'Cancelled' }), 0);
+  for (const order_status of ['Order Placed', 'Packed', 'Delivered']) {
+    assert.equal(customerOrderExpiresAt({ order_status, created_at }), undefined);
   }
 });
 

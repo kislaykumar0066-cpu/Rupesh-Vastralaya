@@ -8,7 +8,6 @@ import {
   MerchantProductDraft,
   MerchantProductEdit,
   OrderAction,
-  OrderEditInput,
   ProductCategory, 
   UserRole,
   StoreSettings,
@@ -116,7 +115,6 @@ interface ShopContextType {
   // Orders
   orders: Order[];
   updateOrderStatus: (orderId: string, status: OrderAction, revision?: number, remark?: string) => Promise<boolean>;
-  editCustomerOrder: (id: string, input: OrderEditInput, quoteKey: string) => Promise<void>;
   cancelCustomerOrder: (id: string, revision: number, remark?: string) => Promise<void>;
   refreshOrdersFromFirestore: () => Promise<void>;
   retryOrderSheets: (orderId: string) => Promise<void>;
@@ -694,13 +692,6 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const updateStock = (id: string, delta: -1 | 1) => updateProduct(id, { stockDelta: delta });
 
   // Orders
-  const editCustomerOrder = async (id: string, input: OrderEditInput, quoteKey: string) => {
-    const { order } = await authApi.editCustomerOrder(id, input, quoteKey);
-    acceptOrderUpdate(order);
-    void refreshCatalog().catch(() => {});
-    showToast('Order changes saved.', 'success');
-  };
-
   const cancelCustomerOrder = async (id: string, revision: number, remark?: string) => {
     const { order } = await authApi.cancelCustomerOrder(id, revision, remark);
     acceptOrderUpdate(order);
@@ -851,7 +842,6 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         placeOrder,
         orders,
         updateOrderStatus,
-        editCustomerOrder,
         cancelCustomerOrder,
         refreshOrdersFromFirestore,
         retryOrderSheets,

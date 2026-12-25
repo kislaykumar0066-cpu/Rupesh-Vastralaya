@@ -87,19 +87,6 @@ export interface OrderItem {
   image: string;
 }
 
-export type OrderSelection = Pick<OrderItem, 'productId' | 'quantity' | 'selectedSize' | 'selectedColor' | 'cutLengthCm'>;
-
-export interface OrderEditInput {
-  revision: number;
-  lines: Array<Pick<OrderItem, 'quantity' | 'cutLengthCm'>>;
-  additions: OrderSelection[];
-}
-
-export interface OrderEditPreview {
-  order: Order;
-  quoteKey: string;
-}
-
 export type OrderStatus = 
   | 'Order Placed' 
   | 'Packed' 
@@ -140,6 +127,7 @@ export interface Order {
   customerChange?: 'edited' | 'cancelled';
   cancelledBy?: 'customer' | 'merchant';
   cancellationRemark?: string;
+  customerVisibleUntil?: number;
   deliveryDateEstimated: string;
   sheetsStatus?: 'disabled' | 'pending' | 'sending' | 'failed' | 'synced';
   receipt?: {
