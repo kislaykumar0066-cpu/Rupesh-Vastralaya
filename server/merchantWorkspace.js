@@ -8,6 +8,7 @@ export const isWorkspaceId = (value) => typeof value === 'string' && /^[A-Za-z0-
 export const isPublished = (workspace, product) => product.publication === 'published' ||
   (workspace === PRIMARY_WORKSPACE && product.publication !== 'draft');
 export const workspaceOfRecord = (record) => record.workspace_id ?? PRIMARY_WORKSPACE;
+export const workspacesFor = (scope) => scope.workspaces ?? [scope.workspace];
 
 const categories = new Set(['Ladies Wear', 'Gents Wear', 'Kids Wear']);
 const textFields = {
@@ -87,6 +88,16 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     }
     throw new HttpError(404, 'Product not found.');
   };
+  async function scopedProduct(auth, productId, reader) {
+    for (const workspace of workspacesFor(auth)) {
+      try {
+        return await loadProduct(workspace, productId, reader);
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status !== 404) throw error;
+      }
+    }
+    throw new HttpError(404, 'Product not found.');
+  }
   const storedProduct = (workspace, product) => ({
     workspace_id: workspace, product_id: product.id, product, archived: false,
   });
@@ -176,16 +187,21 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
     };
     app.get('/api/merchant/workspace', ...admin, protection(async (req, res) => {
       const workspace = req.auth.workspace;
-      const [products, store] = await Promise.all([readProducts(workspace), settings.doc(workspace).get()]);
-      res.json({ workspace, products: products.map((product) => withVariantPhotoUrls(product, workspace)),
-        settings: store.data() ?? {}, inventoryVersion: 1 });
+      const [batches, store] = await Promise.all([
+        Promise.all(workspacesFor(req.auth).map(async (source) =>
+          (await readProducts(source)).map((product) => withVariantPhotoUrls(product, source)))),
+        settings.doc(workspace).get(),
+      ]);
+      res.json({ workspace, products: batches.flat(),
+        settings: { ...(req.auth.companyName ? { storeName: req.auth.companyName } : {}), ...store.data() }, inventoryVersion: 1 });
     }));
     app.get('/api/merchant/products/:id/variant-photos/:photoId', (req, _res, next) => {
       // Same-origin image requests cannot attach the web portal header.
       req.headers['x-rupesh-portal'] = 'merchant';
       next();
     }, ...admin, protection(async (req, res) => {
-      const image = await getVariantPhoto(req.auth.workspace, req.params.id, req.params.photoId, false);
+      const { workspace, product } = await scopedProduct(req.auth, req.params.id, { get: (ref) => ref.get() });
+      const image = await photos.read(workspace, product, req.params.photoId);
       res.type(image.type).send(image.bytes);
     }));
     app.post('/api/merchant/products', ...admin, productBody, protection(async (req, res) => {
@@ -197,7 +213,7 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       }
       const media = photos.prepare(req.body, {}, product);
       await firestore.runTransaction(async (transaction) => {
-        const guard = await requireActive(workspace, transaction);
+        const guard = await requireActive(workspace, transaction, req.auth);
         await guard?.();
         await media.write(transaction, workspace);
         await transaction.set(inventory.doc(productKey(workspace, product.id)), storedProduct(workspace, product));
@@ -205,10 +221,9 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       res.status(201).json({ product: withVariantPhotoUrls(product, workspace) });
     }));
     app.patch('/api/merchant/products/:id', ...admin, productBody, protection(async (req, res) => {
-      const workspace = req.auth.workspace;
-      const product = await firestore.runTransaction(async (transaction) => {
-        const guard = await requireActive(workspace, transaction);
-        const { ref, product: current } = await loadProduct(workspace, req.params.id, transaction);
+      const result = await firestore.runTransaction(async (transaction) => {
+        const { ref, workspace, product: current } = await scopedProduct(req.auth, req.params.id, transaction);
+        const guard = await requireActive(workspace, transaction, req.auth);
         let changes = req.body;
         if (Object.hasOwn(changes ?? {}, 'stockDelta')) {
           if (current.inventory) throw new HttpError(409, 'Adjust this product in the inventory editor.');
@@ -230,15 +245,14 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
         await guard?.();
         await media.write(transaction, workspace);
         await transaction.set(ref, storedProduct(workspace, updated));
-        return updated;
+        return withVariantPhotoUrls(updated, workspace);
       });
-      res.json({ product: withVariantPhotoUrls(product, workspace) });
+      res.json({ product: result });
     }));
     app.delete('/api/merchant/products/:id', ...admin, protection(async (req, res) => {
-      const workspace = req.auth.workspace;
       await firestore.runTransaction(async (transaction) => {
-        const guard = await requireActive(workspace, transaction);
-        const { ref, product } = await loadProduct(workspace, req.params.id, transaction);
+        const { ref, workspace, product } = await scopedProduct(req.auth, req.params.id, transaction);
+        const guard = await requireActive(workspace, transaction, req.auth);
         await guard?.();
         await transaction.set(ref, { ...storedProduct(workspace, product), archived: true });
       });
@@ -269,10 +283,14 @@ export function createMerchantWorkspace({ firestore, HttpError, starterProducts,
       }
       const ref = settings.doc(workspace);
       if (Object.keys(updates).length) await firestore.runTransaction(async (transaction) => {
-        const guard = await requireActive(workspace, transaction);
-        const previous = (await transaction.get(ref)).data() ?? {};
+        const guard = await requireActive(workspace, transaction, req.auth);
+        const existing = [];
+        for (const source of workspacesFor(req.auth)) {
+          const target = settings.doc(source);
+          existing.push({ target, previous: (await transaction.get(target)).data() ?? {} });
+        }
         await guard?.();
-        await transaction.set(ref, { ...previous, ...updates });
+        for (const { target, previous } of existing) await transaction.set(target, { ...previous, ...updates });
       });
       res.json({ settings: (await ref.get()).data() ?? {} });
     }));

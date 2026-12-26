@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { MongoNetworkError, MongoServerError, MongoServerSelectionError } from 'mongodb';
 import { createFirebaseAdmin } from './firebaseAdmin.js';
-import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspaceOfRecord } from './merchantWorkspace.js';
+import { createMerchantWorkspace, isWorkspaceId, PRIMARY_WORKSPACE, workspacesFor, workspaceOfRecord } from './merchantWorkspace.js';
 import { createMerchantOnboarding } from './merchantOnboarding.js';
 import { createNativeMerchantAuth } from './nativeMerchantAuth.js';
 import { createOrderService, customerCanChangeOrder, customerOrderExpiresAt, isVisibleOrder, orderRevision } from './orderService.js';
@@ -167,6 +167,7 @@ export function createApp({
     return snapshotRows(snapshot).filter((record) => workspaceOfRecord(record) === workspace);
   };
   const ordersForWorkspace = async (workspace) => (await rowsForWorkspace(ordersCollection, workspace)).filter(isVisibleOrder);
+  const ordersForMerchant = async (scope) => (await Promise.all(workspacesFor(scope).map(ordersForWorkspace))).flat();
   const originAllowed = (req) => {
     const origin = req.get('origin');
     return Boolean(origin && allowedOrigins.has(origin.replace(/\/$/, '')));
@@ -517,7 +518,7 @@ export function createApp({
     const sellers = marketplaceEnabled ? [primary, ...await merchantOnboarding.listActive()] : [primary];
     const unique = new Map(sellers.map((seller) => [seller.id, seller]));
     const products = (await Promise.all([...unique.values()].map((seller) =>
-      merchantWorkspace.publicProducts(seller.id, seller.id === PRIMARY_WORKSPACE ? primary.name : 'Marketplace seller')))).flat();
+      merchantWorkspace.publicProducts(seller.id, seller.name ?? 'Marketplace seller')))).flat();
     res.set('Cache-Control', 'no-store').json({ products });
   });
   app.post('/api/catalog/:seller/delivery', deliveryLimiter, async (req, res) => {
@@ -647,7 +648,7 @@ export function createApp({
   app.get('/api/orders', requireMerchantAuth, async (req, res, next) => {
     try {
       if (req.auth.role === 'admin') {
-        return res.json({ orders: sortNewest(await ordersForWorkspace(req.auth.workspace)).map((row) => mapOrder(row, true)) });
+        return res.json({ orders: sortNewest(await ordersForMerchant(req.auth)).map((row) => mapOrder(row, true)) });
       }
       if (req.auth.role !== 'customer') throw new HttpError(403, 'Order access requires a customer or merchant account.');
       res.json({ orders: await getOrdersForUser(req.auth.user) });
@@ -674,11 +675,11 @@ export function createApp({
 
   app.get('/api/admin/customers', requireMerchantAuth, requireAdmin, async (req, res, next) => {
     try {
-      if (req.auth.workspace === PRIMARY_WORKSPACE) {
+      if (req.auth.workspace === PRIMARY_WORKSPACE && !req.auth.workspaces) {
         const customers = sortNewest(await rowsForWorkspace(customersCollection, PRIMARY_WORKSPACE)).map(mapCustomer);
         return res.json({ customers });
       }
-      const rows = sortNewest(await ordersForWorkspace(req.auth.workspace));
+      const rows = sortNewest(await ordersForMerchant(req.auth));
       const customers = new Map();
       for (const row of rows) {
         if (!row.firebase_uid) continue;
@@ -723,12 +724,12 @@ export function createApp({
     const status = req.body?.status;
     if (!orderStatuses.has(status)) throw new HttpError(400, 'Invalid order action.');
     res.json({ order: mapOrder(await orderService.updateStatus(req.params.id, status, req.auth.workspace,
-      undefined, { expectedRevision: req.body?.revision, remark: req.body?.remark }), true) });
+      undefined, { expectedRevision: req.body?.revision, remark: req.body?.remark, merchant: req.auth }), true) });
   });
 
   app.get('/api/platform/merchants/:merchantId/orders', requireMerchantAuth, requirePlatformAdmin, async (req, res) => {
-    const workspace = await merchantOnboarding.requireSuspended(req.params.merchantId);
-    const open = sortNewest(await ordersForWorkspace(workspace))
+    const scope = await merchantOnboarding.requireSuspended(req.params.merchantId);
+    const open = sortNewest(await ordersForMerchant(scope))
       .filter((order) => !['Cancelled', 'Delivered'].includes(order.order_status));
     res.json({ orders: open.map((row) => mapOrder(row, true)) });
   });

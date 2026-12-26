@@ -8,6 +8,7 @@ import { ShopkeeperDashboard } from './components/dashboard/ShopkeeperDashboard'
 import { ShopkeeperProfileSettingsModal } from './components/dashboard/ShopkeeperProfileSettingsModal';
 import { useShop } from './context/ShopContext';
 import { ApiError, authApi } from './lib/auth';
+import { isMerchantAdminPath } from './lib/merchantRoute';
 
 export function MerchantApp() {
   const { authStatus, authRole, merchantDataState, completeAuth, logout } = useShop();
@@ -15,8 +16,9 @@ export function MerchantApp() {
   const [error, setError] = useState('');
   const [canRequest, setCanRequest] = useState(false);
   const [notice, setNotice] = useState('');
+  const adminEntry = isMerchantAdminPath(window.location.pathname);
   const signedIn = authRole === 'admin' || authRole === 'platform-admin';
-  const loading = authStatus === 'loading' || (authRole === 'admin' && merchantDataState === 'loading');
+  const loading = authStatus === 'loading' || (!adminEntry && authRole === 'admin' && merchantDataState === 'loading');
 
   async function signIn() {
     if (busy) return;
@@ -25,10 +27,10 @@ export function MerchantApp() {
     setCanRequest(false);
     setNotice('');
     try {
-      const session = await authApi.loginToMerchantApp();
+      const session = await authApi.loginToMerchantApp(adminEntry ? 'platform-admin' : 'merchant');
       completeAuth(session, false);
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'MERCHANT_APPROVAL_REQUIRED') setCanRequest(true);
+      if (!adminEntry && cause instanceof ApiError && cause.code === 'MERCHANT_APPROVAL_REQUIRED') setCanRequest(true);
       const code = cause instanceof Error && 'code' in cause ? cause.code : '';
       if (code === 'auth/popup-blocked') setError('Allow popups for this site, then try Google sign-in again.');
       else if (code === 'auth/popup-closed-by-user') setError('Google sign-in was closed. Try again when you’re ready.');
@@ -77,7 +79,7 @@ export function MerchantApp() {
           </p>
         ) : authRole === 'platform-admin' ? (
           <MerchantOnboarding />
-        ) : authRole === 'admin' ? (
+        ) : authRole === 'admin' && !adminEntry ? (
           merchantDataState === 'ready' ? (
             <ShopkeeperDashboard merchantOnly />
           ) : (
@@ -89,8 +91,8 @@ export function MerchantApp() {
         ) : (
           <section className="mx-auto max-w-lg px-4 py-12 sm:py-20">
             <div className="rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm sm:p-10">
-              <h1 className="text-2xl font-black tracking-tight text-slate-900">Sign in to Rupesh Merchant</h1>
-              <p className="mt-3 text-sm leading-6 text-slate-600">Use the Google account approved for your store.</p>
+              <h1 className="text-2xl font-black tracking-tight text-slate-900">{adminEntry ? 'Company Admin sign-in' : 'Sign in to Rupesh Merchant'}</h1>
+              <p className="mt-3 text-sm leading-6 text-slate-600">{adminEntry ? 'Use the Google account configured for platform Admin.' : 'Use the Google account approved for your store.'}</p>
               <button type="button" onClick={signIn} disabled={busy} aria-busy={busy}
                 className="mt-6 inline-flex min-h-11 min-w-48 max-w-full items-center justify-center gap-2.5 rounded-full border border-[#747775] bg-white px-3 py-2 text-sm font-medium leading-5 text-[#1f1f1f] [font-family:'Google_Sans',Arial,sans-serif] hover:border-[#1a73e8] hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 disabled:cursor-wait disabled:opacity-70">
                 <img src={googleMark} alt="" width={200} height={204} className="h-auto w-[18px] shrink-0" />
@@ -103,7 +105,7 @@ export function MerchantApp() {
           </section>
         )}
       </main>
-      {authRole === 'admin' && <><RetailInvoiceModal /><ShopkeeperProfileSettingsModal merchantOnly /></>}
+      {authRole === 'admin' && !adminEntry && <><RetailInvoiceModal /><ShopkeeperProfileSettingsModal merchantOnly /></>}
       <NotificationToast />
     </div>
   );

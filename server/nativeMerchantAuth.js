@@ -26,7 +26,7 @@ export function createNativeMerchantAuth({ firebaseAuth, merchantOnboarding, Htt
   async function authorize(req, connect = false) {
     const { role, decoded, user } = await identity(req);
     const access = await merchantOnboarding.authorize(role, decoded, user, connect, { native: true });
-    return { user, uid: user.uid, role: access.role, workspace: access.workspace };
+    return { user, uid: user.uid, ...access };
   }
 
   async function requestAccess(req) {

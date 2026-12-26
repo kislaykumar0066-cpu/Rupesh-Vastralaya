@@ -34,7 +34,17 @@ export interface OnboardedMerchant {
   name: string;
   email: string;
   hasWorkspace?: boolean;
+  companyId?: string;
   status: 'pending' | 'active' | 'approved' | 'suspended';
+}
+
+export interface MerchantCompany {
+  id: string;
+  name: string;
+  activeAccounts: number;
+  limit: number;
+  awaitingSetup: boolean;
+  linkedLegacyShops: boolean;
 }
 
 let csrfToken: string | null = null;
@@ -107,7 +117,9 @@ async function sendVerificationEmail(user: User) {
   }
 }
 
-const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: 'merchant'): Promise<AuthSession> => {
+type PortalRole = 'merchant' | 'platform-admin';
+
+const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: PortalRole): Promise<AuthSession> => {
   const user = auth.currentUser;
   if (!user || !user.email) throw new Error('Firebase did not return a signed-in user.');
   if (!user.emailVerified) throw new Error(portalRole ? 'Sign in with a verified Google account.' :
@@ -120,7 +132,7 @@ const exchangeCurrentUser = async (merchantOnly: boolean, portalRole?: 'merchant
   return session;
 };
 
-const finishFirebaseSignIn = async (signIn: () => Promise<unknown>, merchantOnly: boolean, portalRole?: 'merchant') => {
+const finishFirebaseSignIn = async (signIn: () => Promise<unknown>, merchantOnly: boolean, portalRole?: PortalRole) => {
   try {
     await signIn();
     return await exchangeCurrentUser(merchantOnly, portalRole);
@@ -179,8 +191,8 @@ export const authApi = {
     }, merchantOnly);
   },
 
-  loginToMerchantApp() {
-    return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, 'merchant');
+  loginToMerchantApp(role: PortalRole = 'merchant') {
+    return finishFirebaseSignIn(() => signInWithPopup(auth, googleProvider), false, role);
   },
 
   async requestMerchantAccess() {
@@ -253,7 +265,17 @@ export const authApi = {
     return apiRequest<{ merchants: OnboardedMerchant[] }>('/api/platform/merchants');
   },
 
-  onboardMerchant(merchant: { name: string; email: string }) {
+  merchantCompanies() {
+    return apiRequest<{ companies: MerchantCompany[] }>('/api/platform/companies');
+  },
+
+  createMerchantCompany(name: string) {
+    return apiRequest<{ company: MerchantCompany }>('/api/platform/companies', {
+      method: 'POST', body: JSON.stringify({ name }),
+    });
+  },
+
+  onboardMerchant(merchant: { name?: string; email: string; companyId?: string }) {
     return apiRequest<{ merchant: OnboardedMerchant }>('/api/platform/merchants', {
       method: 'POST', body: JSON.stringify(merchant),
     });

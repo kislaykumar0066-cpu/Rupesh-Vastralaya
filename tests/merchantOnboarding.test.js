@@ -14,19 +14,34 @@ class HttpError extends Error {
 }
 
 function setup(getPrimaryMembership) {
-  const rows = new Map();
+  const tables = new Map();
+  let pending = Promise.resolve();
   const firestore = {
-    collection: () => ({
-      doc: (id) => ({
-        get: async () => ({ exists: rows.has(id), data: () => rows.get(id) }),
-        set: async (record) => rows.set(id, record),
-      }),
-      get: async () => ({ docs: [...rows.values()].map((record) => ({ data: () => record })) }),
-    }),
-    runTransaction: (operation) => operation({
-      get: (ref) => ref.get(),
-      set: (ref, record) => ref.set(record),
-    }),
+    collection(name) {
+      if (!tables.has(name)) tables.set(name, new Map());
+      const rows = tables.get(name);
+      return {
+        doc: (id) => ({
+          id,
+          get: async () => ({ exists: rows.has(id), data: () => structuredClone(rows.get(id)) }),
+          set: async (record) => rows.set(id, structuredClone(record)),
+        }),
+        get: async () => ({ docs: [...rows].map(([id, record]) => ({ id, data: () => structuredClone(record) })) }),
+      };
+    },
+    runTransaction(operation) {
+      const result = pending.then(async () => {
+        const writes = [];
+        const value = await operation({
+          get(ref) { assert.equal(writes.length, 0); return ref.get(); },
+          set(ref, record) { writes.push(() => ref.set(record)); },
+        });
+        for (const write of writes) await write();
+        return value;
+      });
+      pending = result.catch(() => {});
+      return result;
+    },
   };
   return createMerchantOnboarding({ firestore, HttpError, adminMail: '  OWNER@example.test ', getPrimaryMembership });
 }
@@ -55,6 +70,65 @@ test('Admin authorization requires the configured email and a verified Google si
   await assert.rejects(onboarding.authorize('platform-admin', password.decoded, password.user, true), { status: 403 });
   await assert.rejects(onboarding.authorize('platform-admin', { ...owner.decoded, email_verified: false }, owner.user), { status: 403 });
   await assert.rejects(onboarding.authorize('merchant', owner.decoded, owner.user, true), { status: 403 });
+});
+
+test('a company shares its workspace with three approved Gmail accounts and releases slots on suspension', async (t) => {
+  const onboarding = setup();
+  const app = express();
+  app.use(express.json());
+  onboarding.mount(app, {
+    requireAuth: (req, _res, next) => { req.auth = { uid: 'test-operator', role: req.get('test-role') }; next(); },
+    requirePlatformAdmin: (req, res, next) => req.auth.role === 'platform-admin' ? next() : res.sendStatus(403),
+  });
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ code: error.code, error: error.message }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/platform/';
+  const request = (path, body, role = 'platform-admin', method = 'POST') => fetch(base + path, {
+    method, headers: { 'test-role': role, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const create = async (name) => {
+    const response = await request('companies', { name });
+    assert.equal(response.status, 201);
+    return (await response.json()).company;
+  };
+  assert.equal((await request('companies', { name: 'Forbidden' }, 'admin')).status, 403);
+  const company = await create('Shared shop');
+  const other = await create('Other shop');
+  assert.equal(company.limit, 3);
+  const whitelist = (email, companyId = company.id, role) => request('merchants', { email, companyId }, role);
+  assert.equal((await whitelist('outsider@gmail.com', company.id, 'admin')).status, 403);
+  assert.equal((await whitelist('test@example.test')).status, 400);
+  const attempts = await Promise.all(['a', 'b', 'c', 'd'].map(async (key) => {
+    const email = key + '@gmail.com';
+    const response = await whitelist(email);
+    return { email, status: response.status, payload: await response.json() };
+  }));
+  const approved = attempts.filter((entry) => entry.status === 201);
+  assert.equal(approved.length, 3);
+  const rejected = attempts.find((entry) => entry.status === 409);
+  assert.equal(rejected?.payload.code, 'COMPANY_MERCHANT_LIMIT');
+  for (const [index, { email }] of approved.entries()) {
+    const user = identity(email, 'merchant-' + index);
+    const result = await onboarding.authorize('merchant', user.decoded, user.user, true);
+    assert.equal(result.workspace, company.id);
+    assert.deepEqual(result.workspaces, [company.id]);
+  }
+  assert.equal((await whitelist(approved[0].email, other.id)).status, 409);
+  assert.equal((await whitelist('other@gmail.com', other.id)).status, 201);
+  const different = identity('other@gmail.com', 'other-shop');
+  assert.equal((await onboarding.authorize('merchant', different.decoded, different.user, true)).workspace, other.id);
+  const path = 'merchants/' + approved[0].payload.merchant.id + '/access';
+  assert.equal((await request(path, { suspended: true }, 'platform-admin', 'PATCH')).status, 200);
+  const suspended = identity(approved[0].email, 'merchant-0');
+  await assert.rejects(onboarding.authorize('merchant', suspended.decoded, suspended.user), { status: 403 });
+  assert.equal((await whitelist(rejected.email)).status, 201);
+  assert.equal((await request(path, { suspended: false }, 'platform-admin', 'PATCH')).status, 409);
+  const inventory = await request('companies', null, 'platform-admin', 'GET').then((response) => response.json());
+  assert.equal(inventory.companies.find((entry) => entry.id === company.id).activeAccounts, 3);
+  assert.equal(inventory.companies.find((entry) => entry.id === other.id).activeAccounts, 1);
 });
 
 test('The primary store owner can select Merchant with their verified Google account', async () => {

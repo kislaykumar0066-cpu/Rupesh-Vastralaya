@@ -553,7 +553,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
           if (!controller.signal.aborted) acceptMerchantStock(workspace.products);
           refreshInventory = false;
         }
-      } catch {
+      } catch (error) {
+        if (!controller.signal.aborted && merchantOrderView && error instanceof ApiError && error.status === 401) {
+          window.location.reload();
+        }
         // The next refresh will retry while this view is open.
       } finally {
         loading = false;

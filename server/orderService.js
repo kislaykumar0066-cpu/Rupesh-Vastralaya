@@ -429,15 +429,16 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
     });
   }
 
-  async function updateStatus(id, status, workspace, takeover, { correction, expectedRevision, remark } = {}) {
+  async function updateStatus(id, status, workspace, takeover, { correction, expectedRevision, remark, merchant } = {}) {
     const ref = orders.doc(id);
     return firestore.runTransaction(async (transaction) => {
       const suspended = takeover ? await requireSuspended(takeover.merchantId, transaction) : null;
-      if (suspended) workspace = suspended.workspace;
-      const guard = suspended ? suspended.commit : await requireActive(workspace, transaction);
       const snapshot = await transaction.get(ref);
       const order = snapshot.data();
-      if (!order || workspaceOfRecord(order) !== workspace) throw new HttpError(404, 'Order not found.');
+      const allowed = suspended?.workspaces ?? merchant?.workspaces ?? [suspended?.workspace ?? workspace];
+      const orderWorkspace = order && workspaceOfRecord(order);
+      if (!order || !allowed.includes(orderWorkspace)) throw new HttpError(404, 'Order not found.');
+      const guard = suspended ? suspended.commit : await requireActive(orderWorkspace, transaction, merchant);
       if (correction && (order.firebase_uid !== correction.uid || order.order_number !== correction.orderNumber)) {
         throw new HttpError(409, 'The order no longer matches the reviewed customer and order number.');
       }
@@ -480,7 +481,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       if (status === 'Cancelled' && order.stock_state === 'reserved') {
         if (order.cut_state === 'cutting') throw new HttpError(409, 'Verify whether the fabric was cut before cancelling.');
         const restore = order.items.filter((item) => item.cutLengthCm === undefined || order.cut_state !== 'cut');
-        stock = await loadOrderStock(workspace, transaction, restore);
+        stock = await loadOrderStock(orderWorkspace, transaction, restore);
         order.stock_state = 'released';
       }
       if (!cutAction) order.order_status = status;
@@ -498,7 +499,7 @@ export function createOrderService({ firestore, merchantWorkspace, HttpError, sh
       for (const row of stock.values()) await merchantWorkspace.writeStock(transaction, row);
       if (takeover) {
         await transaction.set(firestore.collection('order_admin_actions').doc(takeover.actionId), {
-          order_id: id, workspace_id: workspace, status, reason: takeover.reason,
+          order_id: id, workspace_id: orderWorkspace, status, reason: takeover.reason,
           admin_uid: takeover.uid, created_at: new Date().toISOString(),
         });
       }

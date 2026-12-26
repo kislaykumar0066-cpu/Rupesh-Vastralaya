@@ -2,137 +2,188 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { UserPlus } from 'lucide-react';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import type { Order, OrderAction } from '../../types';
-import { authApi, type OnboardedMerchant } from '../../lib/auth';
+import { authApi, type MerchantCompany, type OnboardedMerchant } from '../../lib/auth';
 import { deliveryMapUrl } from '../common/DeliveryPointPicker';
 
-const canActivate = (merchant: OnboardedMerchant) => merchant.status === 'pending' || merchant.status === 'approved';
-
 export function MerchantOnboarding() {
+  const [companies, setCompanies] = useState<MerchantCompany[]>([]);
   const [merchants, setMerchants] = useState<OnboardedMerchant[]>([]);
-  const [name, setName] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [updatingMerchant, setUpdatingMerchant] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [reviewing, setReviewing] = useState<OnboardedMerchant | null>(null);
+  const company = companies.find((entry) => entry.id === companyId);
+  const members = merchants.filter((merchant) => merchant.companyId === companyId);
+  const unassigned = merchants.filter((merchant) => !merchant.companyId);
+  const activeCount = members.filter((merchant) => merchant.status !== 'suspended' && merchant.status !== 'pending').length;
+  const full = Boolean(company && activeCount >= company.limit);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
-    authApi.listOnboardedMerchants().then(({ merchants }) => {
-      if (active) setMerchants(merchants);
+    Promise.all([authApi.merchantCompanies(), authApi.listOnboardedMerchants()]).then(([companyResult, roster]) => {
+      if (!active) return;
+      setCompanies(companyResult.companies);
+      setMerchants(roster.merchants);
+      setCompanyId((previous) => companyResult.companies.some((item) => item.id === previous) ? previous : companyResult.companies[0]?.id ?? '');
     }).catch((cause) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Merchant list could not be loaded.');
+      if (active) setError(cause instanceof Error ? cause.message : 'Company access could not be loaded.');
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
   }, [attempt]);
 
-  async function addMerchant(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving || loading || updatingMerchant) return;
-    setSaving(true);
-    setMessage('');
+  async function save(action: () => Promise<void>) {
+    if (busy || loading) return;
+    setBusy(true);
     setError('');
-    try {
-      const { merchant } = await authApi.onboardMerchant({ name, email });
-      setMerchants((previous) => [...previous.filter((row) => row.id !== merchant.id), merchant].sort((a, b) => a.name.localeCompare(b.name)));
-      setName('');
-      setEmail('');
-      setMessage(merchant.name + ' is approved. Select Approve & activate in the directory to mark their access active now.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Merchant could not be approved.');
-    } finally {
-      setSaving(false);
-    }
+    setMessage('');
+    try { await action(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Company access could not be saved.'); }
+    finally { setBusy(false); }
   }
 
-  async function updateMerchantAccess(merchant: OnboardedMerchant) {
-    if (updatingMerchant || saving || loading) return;
-    const activate = canActivate(merchant);
-    const suspended = merchant.status !== 'suspended';
-    setUpdatingMerchant(merchant.id);
-    setError('');
-    setMessage('');
-    try {
-      const { merchant: updated } = activate
-        ? await authApi.activateMerchant(merchant.id)
-        : await authApi.setMerchantSuspended(merchant.id, suspended);
-      setMerchants((previous) => previous.map((row) => row.id === updated.id ? updated : row));
-      setMessage(activate ? updated.name + ' is now active.' :
-        suspended ? updated.name + ' was suspended and signed out of the merchant portal.' : updated.name + ' can sign in again.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Merchant access could not be updated.');
-    } finally {
-      setUpdatingMerchant(null);
-    }
+  function keepMember(merchant: OnboardedMerchant) {
+    setMerchants((previous) => [...previous.filter((row) => row.id !== merchant.id), merchant].sort((a, b) => a.email.localeCompare(b.email)));
+  }
+
+  function createCompany(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void save(async () => {
+      const { company: created } = await authApi.createMerchantCompany(companyName);
+      setCompanies((previous) => [...previous, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setCompanyId(created.id);
+      setCompanyName('');
+      setMessage(created.name + ' was created.');
+    });
+  }
+
+  function addEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!company || full) return;
+    void save(async () => {
+      const result = await authApi.onboardMerchant({ companyId: company.id, email });
+      keepMember(result.merchant);
+      setCompanies((previous) => previous.map((item) => item.id === company.id ? { ...item, awaitingSetup: false } : item));
+      setEmail('');
+      setMessage(result.merchant.email + ' can sign in to ' + company.name + '.');
+    });
+  }
+
+  function changeAccess(merchant: OnboardedMerchant) {
+    const suspend = merchant.status !== 'suspended';
+    void save(async () => {
+      const result = await authApi.setMerchantSuspended(merchant.id, suspend);
+      keepMember(result.merchant);
+      setMessage(merchant.email + (suspend ? ' was suspended.' : ' can sign in again.'));
+    });
   }
 
   if (reviewing) return <SuspendedOrders merchant={reviewing} back={() => setReviewing(null)} />;
 
   return (
-    <section className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <h1 className="text-2xl font-black tracking-tight text-slate-900">Merchant onboarding</h1>
-      <p className="mt-2 text-sm text-slate-600">Approve a merchant by entering the email they use to sign in with Google.</p>
-      <div className="mt-6 grid items-start gap-5 md:grid-cols-[minmax(260px,1fr)_minmax(0,1.5fr)]">
-        <form onSubmit={addMerchant} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="flex items-center gap-2 font-bold text-slate-900"><UserPlus className="h-5 w-5 text-brand-700" aria-hidden="true" /> Add merchant</h2>
-          <label className="block text-sm font-medium text-slate-700">
-            Merchant name
-            <input required maxLength={120} autoComplete="off" value={name} onChange={(event) => setName(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-base" />
-          </label>
-          <label className="block text-sm font-medium text-slate-700">
-            Google account email
-            <input type="email" required maxLength={254} autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-base" />
-          </label>
-          <button type="submit" disabled={saving || loading || Boolean(updatingMerchant)} className="w-full rounded-xl bg-brand-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
-            {saving ? 'Approving…' : 'Approve merchant'}
-          </button>
-          {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
-          {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
-        </form>
-        <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="merchant-list-title">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id="merchant-list-title" className="font-bold text-slate-900">Merchant directory</h2>
-            <button type="button" disabled={loading || saving || Boolean(updatingMerchant)} onClick={() => setAttempt((value) => value + 1)}
-              className="text-sm font-semibold text-brand-700 disabled:text-slate-500">Refresh</button>
-          </div>
-          {loading ? <p role="status" className="mt-4 text-sm text-slate-600">Loading merchants…</p> :
-            merchants.length === 0 ? <p className="mt-4 text-sm text-slate-600">No merchants to show.</p> : (
-              <ul className="mt-3 divide-y divide-slate-100">
-                {merchants.map((merchant) => (
-                  <li key={merchant.email} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <div className="min-w-0">
-                      <p className="break-words text-sm font-semibold text-slate-900">{merchant.name}</p>
-                      <p className="break-all text-sm text-slate-600">{merchant.email}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                        {merchant.status === 'pending' ? 'Pending' : merchant.status === 'active' ? 'Active' : merchant.status === 'suspended' ? 'Suspended' : 'Approved'}
-                      </span>
-                      {merchant.status === 'suspended' && merchant.hasWorkspace && <button type="button" className="rounded-lg border border-brand-700 px-2 py-1 text-xs font-bold text-brand-700"
-                        onClick={() => setReviewing(merchant)}>Open orders</button>}
-                      <button type="button" disabled={saving || Boolean(updatingMerchant)} onClick={() => void updateMerchantAccess(merchant)}
-                        className={canActivate(merchant)
-                          ? 'rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60'
-                          : 'rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold disabled:opacity-60'}>
-                        {updatingMerchant === merchant.id ? 'Updating…' :
-                          canActivate(merchant) ? 'Approve & activate' : merchant.status === 'suspended' ? 'Restore access' : 'Suspend access'}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-        </section>
+    <section className="mx-auto max-w-4xl space-y-5 px-4 py-8 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black tracking-tight text-slate-900">Company merchant access</h1>
+          <p className="mt-1 text-sm text-slate-600">Up to three approved Gmail accounts can manage the same company workspace.</p>
+        </div>
+        <button type="button" disabled={loading || busy} onClick={() => setAttempt((value) => value + 1)}
+          className="min-h-9 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-brand-700">Refresh</button>
       </div>
+
+      <form onSubmit={createCompany} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+        <label className="min-w-48 flex-1 text-sm font-medium text-slate-700">
+          Company name
+          <input required maxLength={120} value={companyName} onChange={(event) => setCompanyName(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+        </label>
+        <button type="submit" disabled={loading || busy} className="min-h-11 rounded-lg bg-brand-700 px-4 text-sm font-semibold text-white disabled:opacity-60">
+          Add company
+        </button>
+      </form>
+
+      {loading && <p role="status" className="text-sm text-slate-600">Loading companies…</p>}
+      {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
+      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+
+      {company && (
+        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <label className="text-sm font-medium text-slate-700">
+              Company
+              <select value={company.id} disabled={busy} onChange={(event) => { setCompanyId(event.target.value); setEmail(''); setMessage(''); setError(''); }}
+                className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <p className="text-sm font-semibold text-slate-700">{activeCount} of {company.limit} Gmail slots used</p>
+          </div>
+          {company.awaitingSetup && (
+            <p className="text-sm text-slate-600">{company.linkedLegacyShops
+              ? 'Adding the first Gmail switches the linked shops to this shared company. Add each Gmail that should keep merchant access.'
+              : 'Add a Gmail to open the company workspace for merchant sign-in.'}</p>
+          )}
+          <form onSubmit={addEmail} className="flex flex-wrap items-end gap-3">
+            <label className="min-w-48 flex-1 text-sm font-medium text-slate-700">
+              Merchant Gmail
+              <input required type="email" autoComplete="off" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+            </label>
+            <button type="submit" disabled={loading || busy || full}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-700 px-4 text-sm font-semibold text-white disabled:opacity-60">
+              <UserPlus className="h-4 w-4" aria-hidden="true" /> Add Gmail
+            </button>
+          </form>
+
+          {members.length === 0 ? <p className="text-sm text-slate-600">No Gmail accounts added yet.</p> : (
+            <ul className="divide-y divide-slate-100">
+              {members.map((member) => (
+                <li key={member.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div className="min-w-0">
+                    <p className="break-all text-sm font-semibold text-slate-900">{member.email}</p>
+                    <p className="text-xs text-slate-600">{member.status === 'suspended' ? 'Suspended' : 'Approved'}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {member.status === 'suspended' && activeCount === 0 && (
+                      <button type="button" onClick={() => setReviewing(member)}
+                        className="min-h-9 rounded-lg border border-brand-700 px-3 text-xs font-bold text-brand-700">Open orders</button>
+                    )}
+                    <button type="button" disabled={busy || (member.status === 'suspended' && full)} onClick={() => changeAccess(member)}
+                      className="min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-bold disabled:opacity-60">
+                      {member.status === 'suspended' ? 'Restore access' : 'Suspend access'}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {unassigned.length > 0 && (
+        <details className="rounded-2xl border border-slate-200 bg-white p-5">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-800">Gmail accounts outside the company list</summary>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {unassigned.map((account) => (
+              <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <span className="break-all text-slate-700">{account.email}</span>
+                {company && <button type="button" disabled={busy || full} onClick={() => setEmail(account.email)}
+                  className="font-semibold text-brand-700 disabled:opacity-60">Use this Gmail</button>}
+                {account.status === 'suspended' && account.hasWorkspace && <button type="button" onClick={() => setReviewing(account)}
+                  className="font-semibold text-brand-700">Open orders</button>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
