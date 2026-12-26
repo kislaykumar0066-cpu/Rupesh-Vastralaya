@@ -1030,7 +1030,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             <ShoppingBag className="w-4 h-4" />
             <span>Orders ({orders.length})</span>
             <span className="bg-amber-100 text-amber-900 px-1.5 py-0.2 rounded-full text-[10px]">
-              {orders.filter((o) => o.orderStatus === 'Processing' || o.orderStatus === 'Pending').length} Pending
+              {orders.filter((o) => ['Order Placed', 'Pending', 'Processing'].includes(o.orderStatus)).length} Pending
             </span>
           </button>
 

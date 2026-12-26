@@ -530,11 +530,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
     else setIsAccountOpenState(false);
   };
 
-  const watchingMerchantOrders = authRole === 'admin' && merchantDataState === 'ready' &&
-    ['orders', 'inventory', 'products'].includes(activeDashboardTab);
+  const merchantOrderView = authRole === 'admin' && merchantDataState === 'ready' &&
+    ['overview', 'orders', 'inventory', 'products'].includes(activeDashboardTab) ? activeDashboardTab : null;
   const watchingCustomerOrders = authRole === 'customer' && isAccountOpen;
   useEffect(() => {
-    if (authStatus !== 'authenticated' || !(watchingCustomerOrders || watchingMerchantOrders)) return;
+    if (authStatus !== 'authenticated' || !(watchingCustomerOrders || merchantOrderView)) return;
     const controller = new AbortController();
     let loading = false;
     let refreshInventory = false;
@@ -545,8 +545,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         const result = await authApi.orders(controller.signal);
         if (controller.signal.aborted) return;
         const known = new Map(latestOrders.current.map((order) => [order.id, order.revision ?? 0]));
-        refreshInventory ||= watchingMerchantOrders && result.orders.some((order) =>
-          order.customerChange && (order.revision ?? 0) > (known.get(order.id) ?? 0));
+        refreshInventory ||= Boolean(merchantOrderView && result.orders.some((order) =>
+          order.customerChange && (order.revision ?? 0) > (known.get(order.id) ?? 0)));
         acceptOrderSnapshot(result.orders);
         if (refreshInventory) {
           const workspace = await authApi.merchantWorkspace(controller.signal);
@@ -569,7 +569,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [authStatus, authEmail, watchingCustomerOrders, watchingMerchantOrders]);
+  }, [authStatus, authEmail, watchingCustomerOrders, merchantOrderView]);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
 
