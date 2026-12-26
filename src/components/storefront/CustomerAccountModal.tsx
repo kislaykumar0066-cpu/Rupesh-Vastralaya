@@ -58,6 +58,32 @@ const getStepIndex = (status: OrderStatus): number => {
 const orderStatusStyle = (status: OrderStatus) => status === 'Cancelled'
   ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-brand-100 bg-brand-50 text-brand-600';
 
+function OrderThumbnail({ image, moreItems }: { image?: string; moreItems: number }) {
+  const [failedImage, setFailedImage] = useState<string>();
+
+  return (
+    <span aria-hidden="true" className="relative shrink-0">
+      <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-md border border-slate-200 bg-white text-slate-400 sm:h-10 sm:w-10">
+        {image && image !== failedImage ? (
+          <img
+            src={image}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+            onError={() => setFailedImage(image)}
+          />
+        ) : <Package className="h-4 w-4" />}
+      </span>
+      {moreItems > 0 && (
+        <span className="absolute -bottom-1 -right-1 rounded bg-slate-800 px-1 text-[9px] font-bold leading-4 text-white">
+          +{moreItems}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function CustomerOrderDetails({ order }: { order: Order }) {
   const { setActiveInvoiceOrder } = useShop();
   const [isCancelling, setIsCancelling] = useState(false);
@@ -392,6 +418,8 @@ export const CustomerAccountModal: React.FC = () => {
                         const detailsId = orderDetailsPrefix + '-order-' + order.id;
                         const statusStyle = orderStatusStyle(order.orderStatus);
                         const total = '₹' + order.totalAmount.toLocaleString('en-IN');
+                        const firstItem = order.items[0];
+                        const moreItems = order.items.length - 1;
 
                         return (
                           <div 
@@ -402,10 +430,15 @@ export const CustomerAccountModal: React.FC = () => {
                               type="button"
                               aria-expanded={isExpanded}
                               aria-controls={detailsId}
-                              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} order ${order.orderNumber}, ${order.date}, ${total}, ${order.orderStatus}`}
+                              aria-label={[
+                                `${isExpanded ? 'Collapse' : 'Expand'} order ${order.orderNumber}`,
+                                order.date, total, order.orderStatus, firstItem?.productName, firstItem?.selectedColor,
+                                moreItems > 0 ? `and ${moreItems} more` : '',
+                              ].filter(Boolean).join(', ')}
                               onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
                               className="flex min-h-12 w-full items-center gap-2 bg-slate-50 px-3 py-2 text-left text-xs hover:bg-brand-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-brand-500 sm:gap-4 sm:px-4"
                             >
+                              <OrderThumbnail image={firstItem?.image} moreItems={moreItems} />
                               <span className="flex min-w-0 flex-1 flex-col gap-x-3 sm:flex-row sm:items-center">
                                 <span className="break-all font-mono font-bold text-brand-700 sm:break-normal">{order.orderNumber}</span>
                                 <span className="text-slate-600">{order.date}</span>
