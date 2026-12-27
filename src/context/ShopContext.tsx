@@ -36,6 +36,7 @@ export type CategoryNavFilter =
 
 type BuyNowSelection = Pick<CartItem, 'selectedSize' | 'selectedColor' | 'cutLengthCm'> & { productId: string };
 type CartAddition = { added: boolean; message: string };
+type ProductDetailOptions = { color?: string; focusColors?: boolean };
 
 interface ShopContextType {
   // Authentication state is restored from the server-owned HttpOnly session.
@@ -70,7 +71,8 @@ interface ShopContextType {
   // Products
   products: Product[];
   selectedProduct: Product | null;
-  setSelectedProduct: (product: Product | null) => void;
+  selectedProductOptions?: ProductDetailOptions;
+  setSelectedProduct: (product: Product | null, options?: ProductDetailOptions) => void;
   addProduct: (product: MerchantProductDraft) => Promise<boolean>;
   updateProduct: (id: string, updates: MerchantProductEdit) => Promise<boolean>;
   deleteProduct: (id: string) => Promise<boolean>;
@@ -394,8 +396,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
   const [publicProducts, setPublicProducts] = useState<Product[]>([]);
   const products = inMerchantView ? merchantProducts : publicProducts;
   const [selectedProduct, setSelectedProductState] = useState<Product | null>(null);
-  const setSelectedProduct = (product: Product | null) => {
+  const [selectedProductOptions, setSelectedProductOptions] = useState<ProductDetailOptions>();
+  const setSelectedProduct = (product: Product | null, options?: ProductDetailOptions) => {
     setSelectedProductState(product);
+    setSelectedProductOptions(product ? options : undefined);
     const url = new URL(window.location.href);
     if (product) url.searchParams.set('product', product.id);
     else url.searchParams.delete('product');
@@ -817,6 +821,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode; merchantOnly?: 
         setActiveDashboardTab,
         products,
         selectedProduct,
+        selectedProductOptions,
         setSelectedProduct,
         addProduct,
         updateProduct,

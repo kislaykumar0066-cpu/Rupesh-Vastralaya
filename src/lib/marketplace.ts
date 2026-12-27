@@ -65,6 +65,44 @@ export function longestFabricCut(product: Product, color: string) {
     Math.max(0, ...(inventory.rolls ?? []).filter((roll) => roll.color === stockColor).map((roll) => roll.availableCm));
 }
 
+function variantsOfColor(product: Product, color?: string) {
+  if (product.inventory?.kind !== 'variants') return [];
+  return color === undefined ? product.inventory.variants
+    : product.inventory.variants.filter((variant) => variant.color === (product.colors.length ? color : ''));
+}
+
+export function productSelection(product: Product, requestedColor?: string, preferredSize?: string) {
+  const color = product.colors.find((option) => option.name === requestedColor)?.name;
+  const variants = variantsOfColor(product, color);
+  const variant = variants.find((row) => row.size === preferredSize && row.available > 0)
+    ?? variants.find((row) => row.available > 0)
+    ?? variants.find((row) => row.size === preferredSize)
+    ?? variants[0];
+  const fabric = product.inventory?.kind === 'fabric' ? product.inventory : undefined;
+  const availableFabricColor = fabric && !color
+    ? product.colors.find((option) => longestFabricCut(product, option.name) >= fabric.minCutCm)?.name
+    : undefined;
+  const defaultSize = product.inventory?.kind === 'variants' && color ? 'Standard' : preferredSize || product.sizes[0] || 'Standard';
+  return {
+    size: variant?.size || defaultSize,
+    color: color ?? (variant?.color || availableFabricColor || product.colors[0]?.name || 'Standard'),
+  };
+}
+
+export function productSizesForColor(product: Product, color: string, availableOnly = false) {
+  if (product.inventory?.kind !== 'variants') return product.sizes;
+  return [...new Set(variantsOfColor(product, color)
+    .filter((variant) => !availableOnly || (product.inStock && variant.available > 0))
+    .map((variant) => variant.size).filter(Boolean))];
+}
+
+export function productColorAvailable(product: Product, color: string) {
+  if (!product.inStock) return false;
+  if (product.inventory?.kind === 'variants') return variantsOfColor(product, color).some((variant) => variant.available > 0);
+  if (product.inventory?.kind === 'fabric') return longestFabricCut(product, color) >= product.inventory.minCutCm;
+  return product.stockCount > 0;
+}
+
 export function canOrderCut(product: Product, color: string, lengthCm: number) {
   const inventory = product.inventory;
   return product.inStock && inventory?.kind === 'fabric' && Number.isSafeInteger(lengthCm) &&

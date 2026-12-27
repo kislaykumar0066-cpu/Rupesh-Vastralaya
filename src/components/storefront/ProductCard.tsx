@@ -1,30 +1,49 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Heart, Star, Eye, Sparkles } from 'lucide-react';
 import { Product } from '../../types';
-import { sellerNameOf } from '../../lib/marketplace';
+import { productColorAvailable, productSelection, productSizesForColor, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
+import { ColorSwatch } from '../common/ColorSwatch';
 
 interface ProductCardProps {
   product: Product;
 }
 
+const visibleSwatchLimit = 3;
+
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { wishlist, toggleWishlist, setSelectedProduct } = useShop();
+  const [requestedColor, setRequestedColor] = useState<string>();
   const isWishlisted = wishlist.includes(product.id);
+  const { color, size } = productSelection(product, requestedColor);
+  const selectedColor = product.colors.find((option) => option.name === color);
+  const photo = variantGallery(product, variantForSelection(product, size, color))[0];
+  const sizes = productSizesForColor(product, color, true);
+  const visibleColors = product.colors.slice(0, visibleSwatchLimit);
+  if (selectedColor && !visibleColors.includes(selectedColor)) {
+    visibleColors[visibleColors.length - 1] = selectedColor;
+  }
+  const moreColors = product.colors.length - visibleColors.length;
+  const openDetails = (focusColors = false) => {
+    setSelectedProduct(product, { color: selectedColor?.name, focusColors });
+  };
 
   return (
-    <div
-      onClick={() => setSelectedProduct(product)}
+    <article
+      aria-label={product.name}
+      onClick={() => openDetails()}
       className="group relative bg-white rounded-2xl border border-slate-200/90 hover:border-brand-500/40 shadow-sm hover:shadow-card-hover transition-all duration-300 flex min-w-0 flex-col justify-between overflow-hidden cursor-pointer"
     >
       {/* 1. Image Container */}
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100">
-        <img
-          src={product.images[0]}
-          alt={product.name}
-          className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
-          loading="lazy"
-        />
+        {photo && (
+          <img
+            src={photo}
+            alt={[product.name, selectedColor?.name].filter(Boolean).join(' · ')}
+            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+            loading="lazy"
+          />
+        )}
 
         {/* Top Badges */}
         <div className="absolute top-2 left-2 sm:left-2.5 sm:top-2.5 flex flex-col gap-1 items-start">
@@ -82,7 +101,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           <h3 className="text-xs sm:text-sm font-semibold text-slate-800 line-clamp-2 leading-snug group-hover:text-brand-600 transition-colors mb-1.5">
             <button type="button" className="block w-full text-left" onClick={(event) => {
               event.stopPropagation();
-              setSelectedProduct(product);
+              openDetails();
             }}>
               {product.name}
             </button>
@@ -113,15 +132,57 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             </span>
           </div>
 
-          {product.sizes.length > 0 && <div className="flex items-center gap-1 overflow-x-auto pb-1 mb-2 scrollbar-none">
+          {selectedColor && (
+            <div role="group" aria-label="Colours" className="mb-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                <span className="shrink-0 font-medium text-slate-600">Colour</span>
+                <span aria-live="polite" title={selectedColor.name} className="truncate font-semibold text-slate-800">{selectedColor.name}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                {visibleColors.map((option) => {
+                  const available = productColorAvailable(product, option.name);
+                  const label = available ? option.name : option.name + ' (sold out)';
+                  return (
+                    <button
+                      key={option.name}
+                      type="button"
+                      aria-label={label}
+                      aria-pressed={color === option.name}
+                      title={label}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setRequestedColor(option.name);
+                      }}
+                      className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-full border focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 ${color === option.name ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-transparent hover:border-slate-300'}`}
+                    >
+                      <ColorSwatch color={option} className={`h-5 w-5 rounded-full border border-slate-400/70 ${available ? '' : 'opacity-50'}`} />
+                      {!available && <span aria-hidden="true" className="pointer-events-none absolute h-px w-5 -rotate-45 bg-slate-600" />}
+                    </button>
+                  );
+                })}
+                {moreColors > 0 && (
+                  <button type="button" aria-label={`View all ${product.colors.length} colours`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openDetails(true);
+                    }}
+                    className="min-h-8 rounded-md border border-slate-200 px-1.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
+                    +{moreColors}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {sizes.length > 0 && <div role="group" aria-label="Sizes" className="flex items-center gap-1 overflow-x-auto pb-1 mb-2 scrollbar-none">
             <span className="text-[10px] font-medium text-slate-600 mr-1 shrink-0">Sizes</span>
-            {product.sizes.slice(0, 3).map((sz) => (
+            {sizes.slice(0, 3).map((sz) => (
               <span key={sz} className="text-[10px] px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 shrink-0">
                 {sz.length > 8 ? sz.slice(0, 8) + '...' : sz}
               </span>
             ))}
           </div>}
-          {!product.inStock && <p className="mb-2 text-xs font-semibold text-slate-600">Sold out</p>}
+          {!product.inStock ? <p className="mb-2 text-xs font-semibold text-slate-600">Sold out</p>
+            : selectedColor && !productColorAvailable(product, color) && <p className="mb-2 text-xs font-semibold text-slate-600">Sold out in this colour</p>}
         </div>
 
         <div className="pt-2 border-t border-slate-100">
@@ -129,7 +190,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              setSelectedProduct(product);
+              openDetails();
             }}
             className="min-h-10 w-full rounded-xl px-1.5 py-2 text-xs font-bold sm:px-3 flex items-center justify-center gap-1.5 transition-all shadow-sm bg-brand-50 hover:bg-brand-500 text-brand-700 hover:text-white border border-brand-200 hover:border-brand-500"
           >
@@ -138,7 +199,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </button>
         </div>
       </div>
-    </div>
+    </article>
   );
 };
 

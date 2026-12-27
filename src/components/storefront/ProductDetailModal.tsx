@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useLayoutEffect, useId, useRef } from 'react';
 import { 
   X, 
   Star, 
@@ -9,16 +9,28 @@ import {
   Check, 
   Sparkles
 } from 'lucide-react';
-import { canOrderCut, cutMetres, longestFabricCut, orderQuantityLimit, selectionLabel, sellerDeliveryMode,
+import { canOrderCut, cutMetres, longestFabricCut, orderQuantityLimit, productSelection, productSizesForColor, selectionLabel, sellerDeliveryMode,
   sellerDeliversToPin, sellerIdOf, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
+import type { Product } from '../../types';
 import { ColorSwatch } from '../common/ColorSwatch';
 import { DeliveryPointPicker } from '../common/DeliveryPointPicker';
 import { DeliveryAvailability, useRadiusCheck } from './DeliveryAvailability';
 
 export const ProductDetailModal: React.FC = () => {
+  const { selectedProduct, selectedProductOptions } = useShop();
+  if (!selectedProduct) return null;
+
+  return <ProductDetails key={selectedProduct.id} product={selectedProduct}
+    initialColor={selectedProductOptions?.color} focusColors={selectedProductOptions?.focusColors} />;
+};
+
+function ProductDetails({ product: selectedProduct, initialColor, focusColors }: {
+  product: Product;
+  initialColor?: string;
+  focusColors?: boolean;
+}) {
   const { 
-    selectedProduct, 
     setSelectedProduct, 
     addToCart, 
     setIsCartOpen, 
@@ -30,70 +42,47 @@ export const ProductDetailModal: React.FC = () => {
     toggleWishlist 
   } = useShop();
 
-  const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [selectedSize, setSelectedSize] = useState<string>('Standard');
-  const [selectedColor, setSelectedColor] = useState<string>('Standard');
-  const [pincode, setPincode] = useState('');
-  const [pincodeChecked, setPincodeChecked] = useState(false);
-  const [length, setLength] = useState('');
-  const [shared, setShared] = useState(false);
-  const [cartFeedback, setCartFeedback] = useState<ReturnType<typeof addToCart> | null>(null);
-  const deliveryNoticeId = useId();
-  const mode = selectedProduct ? sellerDeliveryMode(selectedProduct) : undefined;
-  const radiusCheck = useRadiusCheck(selectedProduct && mode === 'radius' ? sellerIdOf(selectedProduct) : undefined, deliveryPoint);
-
-  useEffect(() => {
-    if (selectedProduct) {
-      setActiveImageIndex(0);
-      const stock = selectedProduct.inventory;
-      const variant = stock?.kind === 'variants' ? (stock.variants.find((row) => row.available > 0) ?? stock.variants[0]) : undefined;
-      const availableFabricColour = stock?.kind === 'fabric'
-        ? selectedProduct.colors.find((colour) => longestFabricCut(selectedProduct, colour.name) >= stock.minCutCm)
-        : undefined;
-      setSelectedSize(variant?.size || selectedProduct.sizes[0] || 'Standard');
-      setSelectedColor(variant?.color || availableFabricColour?.name || selectedProduct.colors[0]?.name || 'Standard');
-      setLength(stock?.kind === 'fabric' ? String(stock.minCutCm / 100) : '');
-      setPincode(currentCustomer?.pincode || '');
-      setPincodeChecked(false);
-      setShared(false);
-      setCartFeedback(null);
-    }
-  }, [selectedProduct?.id]);
-
-  if (!selectedProduct) return null;
-
-  const isWishlisted = wishlist.includes(selectedProduct.id);
   const stock = selectedProduct.inventory;
   const fabric = stock?.kind === 'fabric' ? stock : null;
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [{ size: selectedSize, color: selectedColor }, setSelection] = useState(() => productSelection(selectedProduct, initialColor));
+  const [pincode, setPincode] = useState(() => currentCustomer?.pincode || '');
+  const [pincodeChecked, setPincodeChecked] = useState(false);
+  const [length, setLength] = useState(() => fabric ? String(fabric.minCutCm / 100) : '');
+  const [shared, setShared] = useState(false);
+  const [cartFeedback, setCartFeedback] = useState<ReturnType<typeof addToCart> | null>(null);
+  const colorSelector = useRef<HTMLDivElement>(null);
+  const deliveryNoticeId = useId();
+  const mode = sellerDeliveryMode(selectedProduct);
+  const radiusCheck = useRadiusCheck(mode === 'radius' ? sellerIdOf(selectedProduct) : undefined, deliveryPoint);
+
+  useLayoutEffect(() => {
+    if (!focusColors) return;
+    colorSelector.current?.focus({ preventScroll: true });
+    colorSelector.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusColors]);
+
+  const isWishlisted = wishlist.includes(selectedProduct.id);
   const cutLengthCm = Math.round(Number(length) * 100);
   const maxCut = longestFabricCut(selectedProduct, selectedColor);
   const selectedVariant = variantForSelection(selectedProduct, selectedSize, selectedColor);
   const variantAvailable = Boolean(selectedVariant && selectedVariant.available > 0);
   const gallery = variantGallery(selectedProduct, selectedVariant);
-  const visibleSizes = stock?.kind === 'variants'
-    ? [...new Set(stock.variants.filter((row) => row.color === (selectedProduct.colors.length ? selectedColor : ''))
-        .map((row) => row.size).filter(Boolean))]
-    : selectedProduct.sizes;
+  const visibleSizes = productSizesForColor(selectedProduct, selectedColor);
   const variantLabel = selectedVariant ? selectionLabel(selectedVariant.size, selectedVariant.color) : '';
   const imageLabel = [selectedProduct.name, variantLabel].filter(Boolean).join(' · ');
 
   const changeColor = (color: string) => {
     if (color === selectedColor) return;
     setCartFeedback(null);
-    setSelectedColor(color);
+    setSelection({ color, size: stock?.kind === 'variants' ? productSelection(selectedProduct, color, selectedSize).size : selectedSize });
     setActiveImageIndex(0);
-    if (stock?.kind === 'variants') {
-      const rows = stock.variants.filter((row) => row.color === color);
-      const choice = rows.find((row) => row.size === selectedSize && row.available > 0) ??
-        rows.find((row) => row.available > 0) ?? rows.find((row) => row.size === selectedSize) ?? rows[0];
-      setSelectedSize(choice?.size || 'Standard');
-    }
   };
 
   const changeSize = (size: string) => {
     if (size === selectedSize) return;
     setCartFeedback(null);
-    setSelectedSize(size);
+    setSelection({ size, color: selectedColor });
     setActiveImageIndex(0);
   };
   const canBuy = fabric
@@ -242,7 +231,8 @@ export const ProductDetailModal: React.FC = () => {
 
               {/* Color Selector */}
               {selectedProduct.colors && selectedProduct.colors.length > 0 && (
-                <div className="mb-4">
+                <div ref={colorSelector} role="group" aria-label="Product colours" tabIndex={-1}
+                  className="mb-4 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-500">
                   <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="font-bold text-slate-700">Select Colour:</span>
                     <span className="text-brand-600 font-medium">{selectedColor}</span>
@@ -431,4 +421,4 @@ export const ProductDetailModal: React.FC = () => {
       </div>
     </div>
   );
-};
+}
