@@ -22,8 +22,8 @@ android {
         applicationId = "in.rupeshvastralaya.merchant"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.1.1"
+        versionCode = 8
+        versionName = "2.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

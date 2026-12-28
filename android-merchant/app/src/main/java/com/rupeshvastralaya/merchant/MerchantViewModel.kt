@@ -6,6 +6,8 @@ import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -19,6 +21,7 @@ data class MerchantUi(
     val session: MerchantSession? = null,
     val workspace: Workspace = Workspace(),
     val merchants: List<MerchantRecord> = emptyList(),
+    val companies: List<MerchantCompany> = emptyList(),
     val suspendedOrders: List<MerchantOrder> = emptyList(),
     val loaded: Boolean = false,
     val requestAvailable: Boolean = false,
@@ -67,9 +70,16 @@ class MerchantViewModel(private val gateway: MerchantGateway) : ViewModel() {
 
     fun refresh() = perform { ui.value.session?.let { load(it.role) } }
 
-    fun approve(name: String, email: String, completed: () -> Unit) = perform {
-        changeMerchant(gateway.approve(name, email))
-        notify("Merchant approved")
+    fun createCompany(name: String, completed: (MerchantCompany) -> Unit) = perform {
+        val company = gateway.createCompany(name)
+        state.update { it.copy(companies = (it.companies + company).sortedBy(MerchantCompany::name)) }
+        notify("Company added")
+        completed(company)
+    }
+
+    fun approve(name: String, email: String, companyId: String, completed: () -> Unit) = perform {
+        changeMerchant(gateway.approve(name, email, companyId))
+        notify("Gmail approved")
         completed()
     }
 
@@ -141,9 +151,12 @@ class MerchantViewModel(private val gateway: MerchantGateway) : ViewModel() {
 
     private suspend fun load(role: PortalRole) {
         when (role) {
-            PortalRole.Admin -> {
-                val records = gateway.merchants()
-                state.update { it.copy(merchants = records, loaded = true) }
+            PortalRole.Admin -> coroutineScope {
+                val directory = async { gateway.merchants() }
+                val companyList = async { gateway.companies() }
+                val records = directory.await()
+                val companies = companyList.await()
+                state.update { it.copy(merchants = records, companies = companies, loaded = true) }
             }
             PortalRole.Merchant -> {
                 val workspace = gateway.workspace()

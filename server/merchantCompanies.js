@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isWorkspaceId } from './merchantWorkspace.js';
 
-export const COMPANY_MERCHANT_LIMIT = 3;
+export const COMPANY_MERCHANT_LIMIT = 5;
 export const merchantGmail = /^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/;
 
 export function createMerchantCompanies(firestore, HttpError) {
@@ -83,7 +83,7 @@ export function createMerchantCompanies(firestore, HttpError) {
     const memberIds = company.member_ids.filter((key) => key !== memberId);
     if (active) {
       if (memberIds.length >= COMPANY_MERCHANT_LIMIT) {
-        throw new HttpError(409, 'This company already has three approved Gmail accounts. Suspend one before adding another.', 'COMPANY_MERCHANT_LIMIT');
+        throw new HttpError(409, `This company already has ${COMPANY_MERCHANT_LIMIT} approved Gmail accounts. Suspend one before adding another.`, 'COMPANY_MERCHANT_LIMIT');
       }
       memberIds.push(memberId);
     }

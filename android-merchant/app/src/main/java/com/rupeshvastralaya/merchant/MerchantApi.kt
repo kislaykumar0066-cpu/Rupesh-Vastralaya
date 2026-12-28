@@ -31,7 +31,9 @@ interface MerchantGateway {
     suspend fun requestAccess(): MerchantRecord
     suspend fun signOut()
     suspend fun merchants(): List<MerchantRecord>
-    suspend fun approve(name: String, email: String): MerchantRecord
+    suspend fun companies(): List<MerchantCompany>
+    suspend fun createCompany(name: String): MerchantCompany
+    suspend fun approve(name: String, email: String, companyId: String): MerchantRecord
     suspend fun merchantAccess(id: String, suspended: Boolean): MerchantRecord
     suspend fun suspendedOrders(id: String): List<MerchantOrder> = emptyList()
     suspend fun resolveSuspendedOrder(merchantId: String, orderId: String, action: String, reason: String): MerchantOrder =
@@ -102,8 +104,14 @@ class FirebaseMerchantGateway(context: Context) : MerchantGateway {
     override suspend fun merchants() =
         call("/api/platform/merchants").objects("merchants") { merchant() }
 
-    override suspend fun approve(name: String, email: String) = call(
-        "/api/platform/merchants", "POST", json("name" to name, "email" to email)
+    override suspend fun companies() =
+        call("/api/platform/companies").objects("companies") { company() }
+
+    override suspend fun createCompany(name: String) =
+        call("/api/platform/companies", "POST", json("name" to name)).getJSONObject("company").company()
+
+    override suspend fun approve(name: String, email: String, companyId: String) = call(
+        "/api/platform/merchants", "POST", json("name" to name, "email" to email, "companyId" to companyId)
     ).getJSONObject("merchant").merchant()
 
     override suspend fun merchantAccess(id: String, suspended: Boolean) = call(
@@ -217,7 +225,10 @@ private fun JSONObject.strings(key: String): List<String> {
     val values = optJSONArray(key) ?: return emptyList()
     return (0 until values.length()).map { values.optString(it) }.filter(String::isNotBlank)
 }
-private fun JSONObject.merchant() = MerchantRecord(getString("id"), optString("name"), optString("email"), optString("status"))
+private fun JSONObject.merchant() = MerchantRecord(
+    getString("id"), optString("name"), optString("email"), optString("status"), optString("companyId")
+)
+private fun JSONObject.company() = MerchantCompany(getString("id"), getString("name"), getInt("limit"))
 private fun JSONObject.product() = Product(
     id = getString("id"), name = optString("name"), category = optString("category"),
     subcategory = optString("subcategory"), description = optString("description"), fabric = optString("fabric"),

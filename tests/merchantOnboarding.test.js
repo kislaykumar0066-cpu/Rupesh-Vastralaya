@@ -72,7 +72,7 @@ test('Admin authorization requires the configured email and a verified Google si
   await assert.rejects(onboarding.authorize('merchant', owner.decoded, owner.user, true), { status: 403 });
 });
 
-test('a company shares its workspace with three approved Gmail accounts and releases slots on suspension', async (t) => {
+test('a company shares its workspace with five approved Gmail accounts and releases slots on suspension', async (t) => {
   const onboarding = setup();
   const app = express();
   app.use(express.json());
@@ -97,17 +97,17 @@ test('a company shares its workspace with three approved Gmail accounts and rele
   assert.equal((await request('companies', { name: 'Forbidden' }, 'admin')).status, 403);
   const company = await create('Shared shop');
   const other = await create('Other shop');
-  assert.equal(company.limit, 3);
+  assert.equal(company.limit, 5);
   const whitelist = (email, companyId = company.id, role) => request('merchants', { email, companyId }, role);
   assert.equal((await whitelist('outsider@gmail.com', company.id, 'admin')).status, 403);
   assert.equal((await whitelist('test@example.test')).status, 400);
-  const attempts = await Promise.all(['a', 'b', 'c', 'd'].map(async (key) => {
+  const attempts = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map(async (key) => {
     const email = key + '@gmail.com';
     const response = await whitelist(email);
     return { email, status: response.status, payload: await response.json() };
   }));
   const approved = attempts.filter((entry) => entry.status === 201);
-  assert.equal(approved.length, 3);
+  assert.equal(approved.length, 5);
   const rejected = attempts.find((entry) => entry.status === 409);
   assert.equal(rejected?.payload.code, 'COMPANY_MERCHANT_LIMIT');
   for (const [index, { email }] of approved.entries()) {
@@ -127,7 +127,7 @@ test('a company shares its workspace with three approved Gmail accounts and rele
   assert.equal((await whitelist(rejected.email)).status, 201);
   assert.equal((await request(path, { suspended: false }, 'platform-admin', 'PATCH')).status, 409);
   const inventory = await request('companies', null, 'platform-admin', 'GET').then((response) => response.json());
-  assert.equal(inventory.companies.find((entry) => entry.id === company.id).activeAccounts, 3);
+  assert.equal(inventory.companies.find((entry) => entry.id === company.id).activeAccounts, 5);
   assert.equal(inventory.companies.find((entry) => entry.id === other.id).activeAccounts, 1);
 });
 

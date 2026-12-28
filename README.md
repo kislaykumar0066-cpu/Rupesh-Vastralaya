@@ -167,7 +167,7 @@ Registration email delivery, Google OAuth, password recovery, successful session
 
 ## Merchant marketplace rollout
 
-Merchant Google sign-in is at `/merchant/`. Platform Admin signs in at `/merchant/admin/` to add a company, select it, and add up to three Gmail accounts. Each approved Gmail uses its own Google sign-in and opens the company's orders, inventory and settings. An approved email holds its slot before its first sign-in. Suspend an account to free its slot, or restore access when a slot is available.
+Merchant Google sign-in is at `/merchant/`. Platform Admin signs in at `/merchant/admin/` to add a company, select it, and add up to five Gmail accounts. Each approved Gmail uses its own Google sign-in and opens the company's orders, inventory and settings. An approved email holds its slot before its first sign-in. Suspend an account to free its slot, or restore access when a slot is available.
 
 For an existing main store and its associated shops, use `node scripts/stage-shared-merchant-company.js --project=<project> --name="<company name>" --legacy-gmail=<existing Gmail>` with one `--legacy-gmail` per approved legacy shop. Review the dry run before adding `--apply`. This prepares the company and links its existing workspaces. Existing orders, inventory and photo references stay in their original records. The first Gmail added by Admin activates shared access and replaces the legacy sign-ins for those workspaces. A platform Admin may also use a merchant slot if explicitly approved for the company.
 

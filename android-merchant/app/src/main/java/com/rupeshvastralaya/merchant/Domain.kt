@@ -14,7 +14,8 @@ enum class PortalRole(val serverValue: String, val label: String) {
 
 data class MerchantSession(val role: PortalRole, val name: String, val email: String)
 
-data class MerchantRecord(val id: String, val name: String, val email: String, val status: String)
+data class MerchantRecord(val id: String, val name: String, val email: String, val status: String, val companyId: String = "")
+data class MerchantCompany(val id: String, val name: String, val limit: Int)
 
 data class ProductColor(val name: String, val hex: String)
 

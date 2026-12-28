@@ -93,7 +93,7 @@ export function MerchantOnboarding() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black tracking-tight text-slate-900">Company merchant access</h1>
-          <p className="mt-1 text-sm text-slate-600">Up to three approved Gmail accounts can manage the same company workspace.</p>
+          <p className="mt-1 text-sm text-slate-600">Approved Gmail accounts share the same company workspace.</p>
         </div>
         <button type="button" disabled={loading || busy} onClick={() => setAttempt((value) => value + 1)}
           className="min-h-9 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-brand-700">Refresh</button>

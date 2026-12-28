@@ -32,6 +32,31 @@ class MerchantFlowTest {
     }
 
     @Test
+    fun adminAddsCompanyAndFillsItsFiveGmailSlots() {
+        val gateway = show()
+        compose.onNodeWithText("Admin", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Continue with Google").performClick()
+        compose.onNodeWithText("Merchants", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Add company").performClick()
+        compose.onNodeWithText("Company name").performTextReplacement("Demo Fixture Company")
+        compose.onNodeWithText("Save company").performClick()
+        compose.onNodeWithText("Demo Fixture Company").assertIsDisplayed()
+        for (slot in 1..5) {
+            if (slot > 1) compose.onNodeWithText("Add merchant Gmail", substring = false).performClick()
+            compose.onNodeWithText("${slot - 1} of 5 Gmail slots used").assertIsDisplayed()
+            compose.onNodeWithText("Merchant Gmail").performTextReplacement("merchant${slot}@gmail.com")
+            compose.onNodeWithText("Approve Gmail").performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(List(5) { "fixture-company-2" }, gateway.addedGmails.map { it.companyId })
+        }
+        compose.onNodeWithText("Add merchant Gmail", substring = false).performClick()
+        compose.onNodeWithText("5 of 5 Gmail slots used").assertIsDisplayed()
+        compose.onNodeWithText("Merchant Gmail").performTextReplacement("sixth@gmail.com")
+        compose.onNodeWithText("Approve Gmail").assertIsNotEnabled()
+    }
+
+    @Test
     fun merchantAdjustsStockEditsProductUpdatesAnOrderAndSavesSettings() {
         val gateway = show()
         compose.onNodeWithText("Continue with Google").performClick()
@@ -146,7 +171,9 @@ class MerchantFlowTest {
 }
 
 private class FixtureGateway(private val approved: Boolean) : MerchantGateway {
-    var record = MerchantRecord("request-1", "Fixture Merchant", "fixture@example.test", "pending")
+    var record = MerchantRecord("request-1", "Fixture Merchant", "fixture@gmail.com", "pending")
+    val addedGmails = mutableListOf<MerchantRecord>()
+    private val companyDirectory = mutableListOf(MerchantCompany("fixture-company-1", "Fixture Company", 5))
     var product = Product(id = "product-1", name = "Cotton Kurta", price = 499.0, originalPrice = 599.0, stock = 4)
     var order = MerchantOrder("order-1", "RV-1001", "15 Dec 2026", "Test Customer", "test@example.test", "",
         "Hajipur, Bihar", 499.0, 0.0, "Cash on Delivery", "Cash on Delivery", "Order Placed",
@@ -161,10 +188,21 @@ private class FixtureGateway(private val approved: Boolean) : MerchantGateway {
     }
     override suspend fun signOut() = Unit
     override suspend fun requestAccess() = record
-    override suspend fun merchants() = listOf(record)
-    override suspend fun approve(name: String, email: String): MerchantRecord {
-        record = record.copy(name = name, email = email, status = "approved")
-        return record
+    override suspend fun merchants() = listOf(record) + addedGmails
+    override suspend fun companies() = companyDirectory.toList()
+    override suspend fun createCompany(name: String): MerchantCompany {
+        val company = MerchantCompany("fixture-company-" + (companyDirectory.size + 1), name, 5)
+        companyDirectory.add(company)
+        return company
+    }
+    override suspend fun approve(name: String, email: String, companyId: String): MerchantRecord {
+        if (email == record.email) {
+            record = record.copy(name = name, status = "approved", companyId = companyId)
+            return record
+        }
+        val approved = MerchantRecord("added-" + (addedGmails.size + 1), name.ifBlank { email }, email, "approved", companyId)
+        addedGmails.add(approved)
+        return approved
     }
     override suspend fun merchantAccess(id: String, suspended: Boolean): MerchantRecord {
         record = record.copy(status = if (suspended) "suspended" else "approved")

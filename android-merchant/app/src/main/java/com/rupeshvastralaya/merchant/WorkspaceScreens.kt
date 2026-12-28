@@ -82,7 +82,10 @@ internal fun SearchField(value: String, update: (String) -> Unit, label: String)
 }
 
 @Composable
-internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Boolean, openOrders: (MerchantRecord) -> Unit, add: () -> Unit) {
+internal fun AdminBoard(
+    state: MerchantUi, model: MerchantViewModel, pending: Boolean,
+    openOrders: (MerchantRecord) -> Unit, addCompany: () -> Unit, addGmail: () -> Unit
+) {
     val requests = state.merchants.count { it.status == "pending" }
     val visible = if (pending) state.merchants.filter { it.status == "pending" } else state.merchants
     var search by rememberSaveable { mutableStateOf("") }
@@ -93,7 +96,10 @@ internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Bo
             if (pending) HeroPanel("Admin workspace", "Merchant approvals", if (requests == 1) "1 request awaiting review" else requests.toString() + " requests awaiting review")
             else ScreenHeading("Merchant directory", "Manage access for your merchant accounts.")
         }
-        item { AddAction("Approve by email", add, enabled = !state.busy) }
+        if (!pending || state.companies.isEmpty()) {
+            item { AddAction("Add company", addCompany, enabled = !state.busy) }
+        }
+        item { AddAction("Add merchant Gmail", addGmail, enabled = !state.busy) }
         if (!pending) item { SearchField(search, { search = it }, "Search merchants") }
         if (filtered.isEmpty()) item {
             EmptyState(if (search.isBlank() && pending) "No pending requests" else "No merchants found",
@@ -105,10 +111,13 @@ internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Bo
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(merchant.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(merchant.email, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        state.companies.find { it.id == merchant.companyId }?.let { company ->
+                            Text(company.name, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     Status(merchant.status)
                 }
-                if (merchant.status == "suspended") TextButton(onClick = { openOrders(merchant) }, enabled = !state.busy) {
+                if (merchant.status == "suspended" && (merchant.companyId.isEmpty() || state.activeGmails(merchant.companyId) == 0)) TextButton(onClick = { openOrders(merchant) }, enabled = !state.busy) {
                     Text("Open orders")
                 }
                 TextButton(onClick = { selected = merchant }, enabled = !state.busy) {
@@ -125,35 +134,99 @@ internal fun AdminBoard(state: MerchantUi, model: MerchantViewModel, pending: Bo
         val approval = record.status == "pending"
         val restoration = record.status == "suspended"
         val action = if (approval) "Approve request" else if (restoration) "Restore access" else "Suspend access"
+        var companyId by rememberSaveable(record.id) { mutableStateOf(state.companies.firstOrNull()?.id.orEmpty()) }
+        val company = state.companies.find { it.id == if (approval) companyId else record.companyId }
+        val available = company != null && state.activeGmails(company.id) < company.limit
         AlertDialog(onDismissRequest = { selected = null }, title = { Text(action) },
-            text = { Text(if (approval || restoration) record.email + " will be able to sign in to the merchant app."
-                else record.email + " will lose access to their merchant workspace.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (approval || restoration) record.email + " will be able to sign in to the merchant app."
+                        else record.email + " will lose access to their merchant workspace.")
+                    if (approval && state.companies.isNotEmpty()) CompanyPicker(state, companyId) { companyId = it }
+                    if (approval && state.companies.isEmpty()) Text("Add a company before approving this Gmail.")
+                    if (company != null && !available && (approval || restoration)) Text("Suspend a Gmail to free a slot.")
+                }
+            },
             confirmButton = {
-                Button(onClick = {
-                    selected = null
-                    if (approval) model.approve(record.name, record.email) {} else model.changeAccess(record, !restoration)
-                }) { Text(action) }
+                Button(
+                    enabled = !state.busy && (!approval || available) && (!restoration || company == null || available),
+                    onClick = {
+                        selected = null
+                        if (approval) model.approve(record.name, record.email, companyId) {}
+                        else model.changeAccess(record, !restoration)
+                    }
+                ) { Text(action) }
             }, dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancel") } })
     }
 }
 
 @Composable
-internal fun ApproveForm(busy: Boolean, save: (String, String) -> Unit) {
+internal fun AddCompanyForm(busy: Boolean, save: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
-    var email by rememberSaveable { mutableStateOf("") }
     Page {
-        item { ScreenHeading("Approve by email", "Use the Google email the merchant will sign in with.") }
+        item { ScreenHeading("New company", "Create a shared workspace for approved Gmail accounts.") }
         item {
             Panel {
-                OutlinedTextField(name, { name = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Merchant name") }, singleLine = true)
-                OutlinedTextField(email, { email = it.take(254) }, Modifier.fillMaxWidth(), label = { Text("Google email") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                Button(onClick = { save(name.trim(), email.trim()) }, enabled = !busy && name.isNotBlank() && android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
-                    Text("Approve merchant")
+                OutlinedTextField(name, { name = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Company name") }, singleLine = true)
+                Button(onClick = { save(name.trim()) }, enabled = !busy && name.isNotBlank()) { Text("Save company") }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ApproveForm(state: MerchantUi, initialCompany: String, addCompany: () -> Unit, save: (String, String) -> Unit) {
+    var email by rememberSaveable { mutableStateOf("") }
+    var companyId by rememberSaveable(initialCompany) {
+        mutableStateOf(initialCompany.takeIf { id -> state.companies.any { it.id == id } } ?: state.companies.firstOrNull()?.id.orEmpty())
+    }
+    val company = state.companies.find { it.id == companyId }
+    val gmail = email.trim()
+    val validGmail = android.util.Patterns.EMAIL_ADDRESS.matcher(gmail).matches() && gmail.endsWith("@gmail.com", ignoreCase = true)
+    Page {
+        item { ScreenHeading("Approve by email", "Approved Gmail accounts share the company workspace.") }
+        item {
+            Panel {
+                if (state.companies.isEmpty()) {
+                    Text("Add a company before approving a Gmail.")
+                    Button(onClick = addCompany, enabled = !state.busy) { Text("Add company") }
+                } else {
+                    CompanyPicker(state, companyId) { companyId = it }
+                    OutlinedTextField(email, { email = it.take(254) }, Modifier.fillMaxWidth(), label = { Text("Merchant Gmail") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    Button(onClick = { save(gmail, companyId) },
+                        enabled = !state.busy && validGmail && company != null && state.activeGmails(companyId) < company.limit) {
+                        Text("Approve Gmail")
+                    }
                 }
             }
         }
     }
+}
+
+private fun MerchantUi.activeGmails(companyId: String): Int =
+    merchants.count { it.companyId == companyId && it.status in listOf("active", "approved") }
+
+@Composable
+private fun CompanyPicker(state: MerchantUi, companyId: String, select: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val active = state.companies.find { it.id == companyId }
+    Box {
+        OutlinedButton(onClick = { open = true }, enabled = !state.busy) {
+            Text(active?.name ?: "Choose company")
+            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Choose company")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            state.companies.forEach { company ->
+                DropdownMenuItem(text = { Text(company.name) }, onClick = { select(company.id); open = false })
+            }
+        }
+    }
+    if (active != null) Text(
+        "${state.activeGmails(active.id)} of ${active.limit} Gmail slots used",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable

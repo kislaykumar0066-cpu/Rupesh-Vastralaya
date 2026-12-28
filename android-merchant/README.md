@@ -4,8 +4,8 @@ Rupesh Merchant is a native Kotlin and Jetpack Compose app for Android 8.0 and l
 
 ## Admin and Merchant access
 
-- An **Admin** signs in with the configured Google account, reviews access requests, approves merchants by email, and suspends or restores access.
-- A **Merchant** signs in with an approved Google account. A merchant can request approval from the sign-in screen. Each approved merchant works in a separate inventory, order, and customer workspace.
+- An **Admin** signs in with the configured Google account, adds companies, and approves up to five Gmail accounts per company. The Merchants tab also supports suspension and restoring available slots.
+- A **Merchant** signs in with an approved Google account. The approved Gmail accounts for a company share its orders, inventory, and store settings.
 - The Android app sends a Firebase ID token to the backend. The backend verifies the Google identity, checks the chosen role and workspace, and reads Firestore on behalf of the app.
 
 ## Build

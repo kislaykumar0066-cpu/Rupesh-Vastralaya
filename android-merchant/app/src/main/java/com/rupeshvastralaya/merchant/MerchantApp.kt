@@ -173,7 +173,8 @@ private fun WorkspaceShell(state: MerchantUi, session: MerchantSession, model: M
         "customers" -> "Customers"
         "reports" -> "Sales reports"
         "settings" -> "Store settings"
-        "invite" -> "Approve a merchant"
+        "invite/{company}" -> "Add merchant Gmail"
+        "new-company" -> "Add company"
         "account" -> "Account"
         else -> "Rupesh Merchant"
     }
@@ -250,8 +251,13 @@ private fun WorkspaceShell(state: MerchantUi, session: MerchantSession, model: M
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (admin) {
-                                composable("approvals") { AdminBoard(state, model, true, {}) { nav.navigate("invite") } }
-                                composable("directory") { AdminBoard(state, model, false, { nav.navigate("suspended/" + it.id) }) { nav.navigate("invite") } }
+                                composable("approvals") {
+                                    AdminBoard(state, model, true, {}, { nav.navigate("new-company") }) { nav.navigate("invite/default") }
+                                }
+                                composable("directory") {
+                                    AdminBoard(state, model, false, { nav.navigate("suspended/" + it.id) },
+                                        { nav.navigate("new-company") }) { nav.navigate("invite/default") }
+                                }
                                 composable("suspended/{id}") { entry ->
                                     val id = entry.arguments?.getString("id").orEmpty()
                                     val merchant = state.merchants.find { it.id == id && it.status == "suspended" }
@@ -262,9 +268,19 @@ private fun WorkspaceShell(state: MerchantUi, session: MerchantSession, model: M
                                         }
                                     }
                                 }
-                                composable("invite") { ApproveForm(state.busy) { name, email ->
-                                    model.approve(name, email) { nav.popBackStack() }
-                                } }
+                                composable("new-company") {
+                                    AddCompanyForm(state.busy) { name ->
+                                        model.createCompany(name) { company ->
+                                            nav.popBackStack()
+                                            nav.navigate("invite/" + company.id) { launchSingleTop = true }
+                                        }
+                                    }
+                                }
+                                composable("invite/{company}") { entry ->
+                                    ApproveForm(state, entry.arguments?.getString("company").orEmpty(), { nav.navigate("new-company") }) { email, companyId ->
+                                        model.approve("", email, companyId) { nav.popBackStack() }
+                                    }
+                                }
                             } else {
                                 composable("overview") {
                                     OverviewScreen(state.workspace, { nav.navigate("product/new") },
