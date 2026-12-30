@@ -134,7 +134,7 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
         </select>
       </label>
       {value?.kind === 'variants' && <>
-        <p className="text-slate-600">Set each variant’s size, colour, stock and photos here. You can reuse photos from any variant of this product.</p>
+        <p className="text-slate-600">Reuse photos from any variant of this product. The source colour fills an empty colour field.</p>
         {value.variants.map((row, index) => {
           const option = optionLabel(row, 'variant ' + (index + 1));
           const saved = lockedRowIds?.has(row.id);
@@ -184,14 +184,18 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
                     }} />
                 </label>
                 {photoSources.length > 0 && <select aria-label={'Reuse photos for variant ' + (index + 1)}
-                  title="Replace this variant’s photos with photos from the selected variant."
+                  title="Reuse the selected variant’s photos and fill in the colour if it’s blank."
                   className="min-h-10 min-w-0 max-w-full rounded-lg border border-slate-300 px-2 text-sm text-slate-700" value=""
                   onChange={(event) => {
-                    const source = photoSources.find((other) => other.id === event.target.value)?.photoIds;
-                    if (source) {
-                      setPhotoError(null);
-                      updateVariant(row.id, (v) => ({ ...v, photoIds: [...source] }));
-                    }
+                    const source = photoSources.find((other) => other.id === event.target.value);
+                    if (!source?.photoIds?.length) return;
+                    const { color, photoIds } = source;
+                    setPhotoError(null);
+                    updateVariant(row.id, (variant) => ({
+                      ...variant,
+                      color: saved || variant.color.trim() ? variant.color : color,
+                      photoIds: [...photoIds],
+                    }));
                   }}>
                   <option value="" disabled>Reuse variant photos</option>
                   {photoSources.map((other) => <option key={other.id} value={other.id}>
