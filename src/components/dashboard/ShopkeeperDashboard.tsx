@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   LayoutDashboard, 
   Package, 
@@ -44,7 +44,7 @@ import {
 import { useShop } from '../../context/ShopContext';
 import { fabricInventoryError, InventoryFields, InventoryQuantityInput, VariantStockSummary } from './InventoryFields';
 import { CatalogueClassificationFields, CatalogueField, catalogueSuggestions } from './CatalogueField';
-import { MerchantColorPicker } from './MerchantColorPicker';
+import { colorKey, MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
@@ -385,6 +385,16 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const savedInventory = savedProduct?.inventory;
   const savedRows = savedInventory?.kind === 'variants' ? savedInventory.variants : savedInventory?.rolls ?? [];
   const lockedRowIds = new Set(savedRows.map((row) => row.id));
+  const catalogueColors = useMemo(() => {
+    const samples = new Map<string, Product['colors'][number]>();
+    for (const product of products) {
+      for (const color of product.colors ?? []) {
+        const key = colorKey(color.name);
+        if (color.swatchImage && !samples.has(key)) samples.set(key, color);
+      }
+    }
+    return [...samples.values()];
+  }, [products]);
 
   // Add Product Image Upload & AI Studio Enhancement State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2110,11 +2120,11 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 setFabricFormError(null);
                 setNewInventory(update);
               }} photoUrls={newVariantUploads}
-                savedColors={newProductForm.colors} onSwatchChange={(color) => setNewProductForm((current) => ({
+                savedColors={newProductForm.colors} catalogueColors={catalogueColors} onSwatchChange={(color) => setNewProductForm((current) => ({
                   ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
                 }))}
                 onUploads={setNewVariantUploads} onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
-              {!newInventory && <MerchantColorPicker multiple colors={newProductForm.colors} disabled={isSavingProduct}
+              {!newInventory && <MerchantColorPicker multiple colors={newProductForm.colors} savedOptions={catalogueColors} disabled={isSavingProduct}
                 onChange={(colors) => setNewProductForm((current) => ({ ...current, colors }))} />}
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={newPublication} onChange={(e) => setNewPublication(e.target.value as 'draft' | 'published')}>
@@ -2425,7 +2435,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
               <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedRowIds={lockedRowIds} fabricError={fabricFormError}
-                savedColors={editingProduct.colors} onSwatchChange={(color) => setEditingProduct((current) => current ? {
+                savedColors={editingProduct.colors} catalogueColors={catalogueColors} onSwatchChange={(color) => setEditingProduct((current) => current ? {
                   ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
                 } : current)}
                 onChange={(update) => {
@@ -2437,7 +2447,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 photoUrls={{ ...editingProduct.variantPhotoUrls, ...editVariantUploads }} onUploads={setEditVariantUploads}
                 onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
               {!editingProduct.inventory && <MerchantColorPicker multiple colors={editingProduct.colors}
-                savedOptions={savedProduct?.colors} disabled={isSavingProduct}
+                savedOptions={[...catalogueColors, ...(savedProduct?.colors ?? [])]} disabled={isSavingProduct}
                 onChange={(colors) => setEditingProduct((current) => current ? { ...current, colors } : current)} />}
               <label className="block font-bold">Visibility
                 <select className="ml-2 rounded-lg border p-2" value={editingProduct.publication || 'draft'}

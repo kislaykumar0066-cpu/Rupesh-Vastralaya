@@ -39,14 +39,19 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const [showSampleEditor, setShowSampleEditor] = useState(false);
   const choices = new Map<string, ProductColor>(palette.map((color) => [colorKey(color.name), color]));
   for (const color of [...savedOptions, ...colors]) choices.set(colorKey(color.name), color);
   const options = [...choices.values()].sort((left, right) =>
     Number(Boolean(right.swatchImage)) - Number(Boolean(left.swatchImage)));
+  const query = colorKey(search);
+  const visibleOptions = options.filter((color) => colorKey(color.name).includes(query));
+  const showNoColour = !multiple && 'no colour'.includes(query);
 
   const close = () => {
     setOpen(false);
+    setSearch('');
     setShowSampleEditor(false);
     trigger.current?.focus();
   };
@@ -98,26 +103,32 @@ export function MerchantColorPicker({ colors, onChange, savedOptions = [], multi
         </button>
       )}
       {open && !readOnly && (
-        <div id={id + '-palette'} role="group" aria-label="Colour palette"
-          className="mt-2 grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2 sm:grid-cols-3 lg:grid-cols-4">
-          {!multiple && (
-            <button type="button" aria-pressed={!colors.length} disabled={disabled}
-              className="min-h-10 rounded-md border border-slate-200 bg-white px-2 py-1 text-left text-sm text-slate-600 hover:border-brand-500 aria-pressed:border-brand-600 aria-pressed:bg-brand-50"
-              onClick={() => { onChange([]); close(); }}>
-              No colour
-            </button>
-          )}
-          {options.map((color) => {
-            const selected = colors.some((item) => item.name === color.name);
-            return (
-              <button key={color.name} type="button" aria-pressed={selected}
-                disabled={disabled || (multiple && !selected && colors.length >= MAX_PRODUCT_COLORS)}
-                onClick={() => choose(color)}
-                className="min-h-10 min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-left text-sm text-slate-900 hover:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 aria-pressed:border-brand-600 aria-pressed:bg-brand-50 disabled:opacity-50">
-                <ColorLabel color={color} />
+        <div id={id + '-palette'} role="group" aria-label="Colour palette" className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+          <input type="search" aria-label="Search colours" placeholder="Search colours" value={search} maxLength={60}
+            autoFocus autoComplete="off" disabled={disabled} onChange={(event) => setSearch(event.currentTarget.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
+            className="mb-2 min-h-10 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm" />
+          <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4">
+            {showNoColour && (
+              <button type="button" aria-pressed={!colors.length} disabled={disabled}
+                className="min-h-10 rounded-md border border-slate-200 bg-white px-2 py-1 text-left text-sm text-slate-600 hover:border-brand-500 aria-pressed:border-brand-600 aria-pressed:bg-brand-50"
+                onClick={() => { onChange([]); close(); }}>
+                No colour
               </button>
-            );
-          })}
+            )}
+            {visibleOptions.map((color) => {
+              const selected = colors.some((item) => item.name === color.name);
+              return (
+                <button key={color.name} type="button" aria-pressed={selected}
+                  disabled={disabled || (multiple && !selected && colors.length >= MAX_PRODUCT_COLORS)}
+                  onClick={() => choose(color)}
+                  className="min-h-10 min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-left text-sm text-slate-900 hover:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 aria-pressed:border-brand-600 aria-pressed:bg-brand-50 disabled:opacity-50">
+                  <ColorLabel color={color} />
+                </button>
+              );
+            })}
+          </div>
+          {!visibleOptions.length && !showNoColour && <p role="status" className="px-1 pb-1 text-sm text-slate-600">No matching colours.</p>}
         </div>
       )}
       {(open || (readOnly && colors.length > 0)) && (

@@ -66,7 +66,7 @@ export function createVariantPhotos(firestore, HttpError) {
     const priorRows = variantsOf(current);
     const previous = photoIdsOf(current);
     const referenced = photoIdsOf(product);
-    if (referenced.size > PRODUCT_PHOTO_LIMIT) invalid('Use up to 120 different photos per product. Reuse photos for sizes in the same colour.');
+    if (referenced.size > PRODUCT_PHOTO_LIMIT) invalid('Use up to 120 different photos per product. Reuse photos from another variant or remove some photos.');
     const uploads = input.variantPhotoUploads ?? [];
     if (!Array.isArray(uploads) || uploads.length > PRODUCT_PHOTO_LIMIT) invalid('Select valid product photos.');
 
@@ -82,14 +82,8 @@ export function createVariantPhotos(firestore, HttpError) {
       newPhotos.set(entry.id, entry.dataUrl);
     }
 
-    const colors = new Map();
-    for (const row of rows) {
-      const color = row.color.trim().toLowerCase();
-      for (const id of row.photoIds ?? []) {
-        if (!previous.has(id) && !newPhotos.has(id)) invalid('Choose photos that belong to this product.');
-        if (colors.has(id) && colors.get(id) !== color) invalid('Only reuse photos between variants with the same colour.');
-        colors.set(id, color);
-      }
+    for (const id of referenced) {
+      if (!previous.has(id) && !newPhotos.has(id)) invalid('Choose photos that belong to this product.');
     }
 
     const hasNewVariant = rows.some((row) => !priorRows.some((prior) => prior.id === row.id));

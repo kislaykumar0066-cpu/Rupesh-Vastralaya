@@ -606,36 +606,40 @@ test('custom colour samples persist on variant and whole-piece listings and surv
   }), { status: 400, message: 'Upload a valid colour sample image with a colour name.' });
 });
 
-test('variant photos survive older edits, reject foreign reuse, and follow the ordered variant', async () => {
+test('variant photos can be reused across colours of the same product and follow the ordered variant', async () => {
   const { service, add, edit, merchantWorkspace, shirt } = await marketplaceFixture();
   const original = shirt.product.inventory.variants[0].photoIds[0];
-  const black = randomUUID();
   const rows = shirt.product.inventory.variants.map(({ photoIds, ...row }) => row);
-  rows.push({ id: 's-black', size: 'S', color: 'Black', available: 5, photoIds: [original] });
+  rows.push({ id: 's-black', size: 'S', color: 'Black', available: 5, photoIds: [randomUUID()] });
   const changes = { inventory: { kind: 'variants', variants: rows }, expectedRevision: shirt.product.stockRevision };
   await assert.rejects(edit('seller-b', shirt.product.id, changes), { status: 400, code: 'INVALID_VARIANT_PHOTOS' });
-  rows[2].photoIds = [black];
-  await assert.rejects(edit('seller-b', shirt.product.id, changes), { status: 400, code: 'INVALID_VARIANT_PHOTOS' });
-  const { product } = await edit('seller-b', shirt.product.id, {
-    ...changes, variantPhotoUploads: [{ id: black, dataUrl: fixturePhoto }],
-  });
+  rows[2].photoIds = [original];
+  const { product } = await edit('seller-b', shirt.product.id, changes);
   assert.deepEqual(product.inventory.variants[0].photoIds, [original]);
-  assert.deepEqual(product.inventory.variants[2].photoIds, [black]);
+  assert.deepEqual(product.inventory.variants[2], { ...rows[2], photoIds: [original] });
+  assert.equal(Object.keys(product.variantPhotoUrls).length, 1);
 
   const different = await add('seller-b', { name: 'Second listing' });
   await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', different.product.id, original, false), { status: 404 });
+  await assert.rejects(edit('seller-b', different.product.id, {
+    expectedRevision: different.product.stockRevision, inventory: { kind: 'variants', variants: [rows[2]] },
+  }), { status: 400, code: 'INVALID_VARIANT_PHOTOS' });
   const order = await service.placeOrder({ user, key: randomUUID(), input: checkout({
     sellerId: 'seller-b', expectedTotalPaise: 32000,
     items: [{ productId: product.id, quantity: 1, selectedSize: 'S', selectedColor: 'Black' }],
   }) });
-  assert.match(order.order.items[0].image, new RegExp('/variant-photos/' + black + '$'));
+  assert.match(order.order.items[0].image, new RegExp('/variant-photos/' + original + '$'));
   const replacement = randomUUID();
   const current = (await merchantWorkspace.readProducts('seller-b')).find((row) => row.id === product.id);
-  await edit('seller-b', product.id, { expectedRevision: current.stockRevision,
+  const { product: updated } = await edit('seller-b', product.id, { expectedRevision: current.stockRevision,
     inventory: { kind: 'variants', variants: current.inventory.variants.map((row) =>
       row.id === 's-black' ? { ...row, photoIds: [replacement] } : row) },
     variantPhotoUploads: [{ id: replacement, dataUrl: fixturePhoto }],
   });
-  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', product.id, black, false), { status: 404 });
+  assert.equal((await merchantWorkspace.getVariantPhoto('seller-b', product.id, original)).type, 'image/png');
   assert.equal((await merchantWorkspace.getVariantPhoto('seller-b', product.id, replacement)).type, 'image/png');
+  await edit('seller-b', product.id, { expectedRevision: updated.stockRevision,
+    inventory: { kind: 'variants', variants: updated.inventory.variants.map((row) => ({ ...row, photoIds: [replacement] })) },
+  });
+  await assert.rejects(merchantWorkspace.getVariantPhoto('seller-b', product.id, original, false), { status: 404 });
 });

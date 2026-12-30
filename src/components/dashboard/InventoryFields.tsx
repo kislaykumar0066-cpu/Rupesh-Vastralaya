@@ -37,6 +37,7 @@ type Props = {
   lockType?: boolean;
   lockedRowIds?: ReadonlySet<string>;
   savedColors?: ProductColor[];
+  catalogueColors?: ProductColor[];
   onSwatchChange: (color: ProductColor) => void;
   photoUrls: Readonly<Record<string, string>>;
   onUploads: Dispatch<SetStateAction<Record<string, string>>>;
@@ -78,7 +79,7 @@ export function VariantStockSummary({ variants }: { variants: VariantStock[] }) 
 }
 
 export function InventoryFields({ value, onChange, lockType = false, lockedRowIds, savedColors = [],
-  onSwatchChange, photoUrls, onUploads, onPreparing, disabled = false, fabricError }: Props) {
+  catalogueColors = [], onSwatchChange, photoUrls, onUploads, onPreparing, disabled = false, fabricError }: Props) {
   const [preparingRow, setPreparingRow] = useState<string | null>(null);
   const [lengthUnit, setLengthUnit] = useState<FabricLengthUnit>('cm');
   const [photoError, setPhotoError] = useState<{ id: string; message: string } | null>(null);
@@ -91,6 +92,7 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
 
   const rows = value?.kind === 'variants' ? value.variants : value?.rolls ?? [];
   const colorOptions = [
+    ...catalogueColors,
     ...savedColors,
     ...[...new Set(rows.map((row) => row.color).filter(Boolean))].map((name) => inventoryColor(name, savedColors)),
   ];
@@ -132,12 +134,13 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
         </select>
       </label>
       {value?.kind === 'variants' && <>
-        <p className="text-slate-600">Set each variant’s size, colour, stock and photos here. Sizes in the same colour can share photos.</p>
+        <p className="text-slate-600">Set each variant’s size, colour, stock and photos here. You can reuse photos from any variant of this product.</p>
         {value.variants.map((row, index) => {
           const option = optionLabel(row, 'variant ' + (index + 1));
           const saved = lockedRowIds?.has(row.id);
-          const sameColour = value.variants.filter((other) =>
-            other.id !== row.id && colorKey(other.color) === colorKey(row.color) && other.photoIds?.length);
+          const photoSources = value.variants.filter((other) => other.id !== row.id && other.photoIds?.length);
+          const rowColour = colorKey(row.color);
+          photoSources.sort((left, right) => Number(colorKey(right.color) === rowColour) - Number(colorKey(left.color) === rowColour));
           return (
             <div key={row.id} role="group" aria-label={'Variant ' + (index + 1)} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
               <div className="grid grid-cols-2 gap-2">
@@ -180,17 +183,20 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
                       void addPhotos(row, files);
                     }} />
                 </label>
-                {sameColour.length > 0 && <select aria-label={'Reuse photos for variant ' + (index + 1)}
+                {photoSources.length > 0 && <select aria-label={'Reuse photos for variant ' + (index + 1)}
+                  title="Replace this variant’s photos with photos from the selected variant."
                   className="min-h-10 min-w-0 max-w-full rounded-lg border border-slate-300 px-2 text-sm text-slate-700" value=""
                   onChange={(event) => {
-                    const source = sameColour.find((other) => other.id === event.target.value);
-                    if (source?.photoIds) {
+                    const source = photoSources.find((other) => other.id === event.target.value)?.photoIds;
+                    if (source) {
                       setPhotoError(null);
-                      updateVariant(row.id, (v) => ({ ...v, photoIds: [...source.photoIds!] }));
+                      updateVariant(row.id, (v) => ({ ...v, photoIds: [...source] }));
                     }
                   }}>
-                  <option value="" disabled>Reuse same-colour photos</option>
-                  {sameColour.map((other) => <option key={other.id} value={other.id}>{optionLabel(other, 'Same colour')} ({other.photoIds?.length})</option>)}
+                  <option value="" disabled>Reuse variant photos</option>
+                  {photoSources.map((other) => <option key={other.id} value={other.id}>
+                    {optionLabel(other, 'Variant ' + (value.variants.indexOf(other) + 1))} ({other.photoIds?.length})
+                  </option>)}
                 </select>}
                 {!saved && <button type="button" className="min-h-10 px-2 text-xs font-semibold text-slate-600 hover:text-rose-700"
                   onClick={() => onChange((current) => current?.kind === 'variants'

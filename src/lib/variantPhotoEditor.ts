@@ -21,7 +21,7 @@ export function variantPhotoError(inventory: Inventory | undefined, publication:
   const rows = inventory.variants;
   if (!rows.length) return 'Add a size or colour variant before saving.';
   const ids = new Set(rows.flatMap((row) => row.photoIds ?? []));
-  if (ids.size > MAX_PHOTOS_PER_PRODUCT) return 'Reuse same-colour photos or remove photos to stay within 120 per product.';
+  if (ids.size > MAX_PHOTOS_PER_PRODUCT) return 'Reuse photos from another variant or remove photos to stay within 120 per product.';
   if (uploads.reduce((total, photo) => total + photo.dataUrl.length, 0) > MAX_UPLOAD_LENGTH) {
     return 'There are too many new photos for one save. Save as a draft and add the rest in a second edit.';
   }
