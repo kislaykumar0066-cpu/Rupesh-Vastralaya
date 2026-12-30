@@ -1,8 +1,9 @@
-import { useState, type ComponentPropsWithoutRef, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type Dispatch, type SetStateAction } from 'react';
 import { Camera, X } from 'lucide-react';
 import type { Inventory, ProductColor, VariantPhotoUpload, VariantStock } from '../../types';
 import { colorKey, inventoryColor, MerchantColorPicker } from './MerchantColorPicker';
 import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/variantPhotoEditor';
+import { FabricLengthInput, FabricLengthUnitSelect, type FabricLengthUnit } from '../common/FabricLengthInput';
 
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm read-only:bg-slate-100';
 const newVariant = (): VariantStock => ({ id: crypto.randomUUID(), size: '', color: '', available: 0 });
@@ -41,7 +42,19 @@ type Props = {
   onUploads: Dispatch<SetStateAction<Record<string, string>>>;
   onPreparing: (preparing: boolean) => void;
   disabled?: boolean;
+  fabricError?: string | null;
 };
+
+export function fabricInventoryError(inventory?: Inventory, savedRows?: ReadonlySet<string>) {
+  if (inventory?.kind !== 'fabric') return null;
+  const rolls = inventory.rolls ?? [];
+  if (!rolls.length) return 'Add at least one roll or remnant and enter its available length.';
+  const validLength = (cm: number, min = 1) => Number.isSafeInteger(cm) && cm >= min && cm <= 100000;
+  if (!validLength(inventory.minCutCm)) return 'Enter a minimum cut between 1 cm and 1,000 m.';
+  if (!validLength(inventory.stepCm)) return 'Enter a sale increment between 1 cm and 1,000 m, or leave it blank.';
+  const invalidRoll = rolls.findIndex((roll) => !validLength(roll.availableCm, savedRows?.has(roll.id) ? 0 : 1));
+  return invalidRoll === -1 ? null : `Enter the available length for roll ${invalidRoll + 1}.`;
+}
 
 export function VariantStockSummary({ variants }: { variants: VariantStock[] }) {
   const sizes = new Map<string, string>();
@@ -65,9 +78,14 @@ export function VariantStockSummary({ variants }: { variants: VariantStock[] }) 
 }
 
 export function InventoryFields({ value, onChange, lockType = false, lockedRowIds, savedColors = [],
-  onSwatchChange, photoUrls, onUploads, onPreparing, disabled = false }: Props) {
+  onSwatchChange, photoUrls, onUploads, onPreparing, disabled = false, fabricError }: Props) {
   const [preparingRow, setPreparingRow] = useState<string | null>(null);
+  const [lengthUnit, setLengthUnit] = useState<FabricLengthUnit>('cm');
   const [photoError, setPhotoError] = useState<{ id: string; message: string } | null>(null);
+  const fabricAlert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (fabricError) fabricAlert.current?.focus();
+  }, [fabricError]);
   const updateVariant = (id: string, update: (row: VariantStock) => VariantStock) => onChange((current) =>
     current?.kind === 'variants' ? { ...current, variants: current.variants.map((row) => row.id === id ? update(row) : row) } : current);
 
@@ -105,7 +123,7 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
       <label className="block font-semibold">Sold by
         <select disabled={lockType} className={input} value={value?.kind || 'piece'} onChange={(event) => {
           if (event.target.value === 'variants') onChange({ kind: 'variants', variants: [newVariant()] });
-          else if (event.target.value === 'fabric') onChange({ kind: 'fabric', minCutCm: 0, stepCm: 0, rolls: [] });
+          else if (event.target.value === 'fabric') onChange({ kind: 'fabric', minCutCm: 0, stepCm: 1, rolls: [] });
           else onChange(undefined);
         }}>
           <option value="piece">Whole pieces</option>
@@ -189,19 +207,22 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
         </button>
       </>}
       {value?.kind === 'fabric' && <>
+        <FabricLengthUnitSelect unit={lengthUnit} onChange={setLengthUnit} className={input} />
         <div className="grid grid-cols-2 gap-2">
-          <label>Minimum cut (cm)<InventoryQuantityInput min="1" max="100000" required placeholder="e.g. 100" className={input} value={value.minCutCm}
+          <label>Minimum cut ({lengthUnit})<FabricLengthInput unit={lengthUnit} required blankValue={0}
+            placeholder={lengthUnit === 'm' ? 'e.g. 1' : 'e.g. 100'} className={input} value={value.minCutCm}
             onValueChange={(minCutCm) => onChange({ ...value, minCutCm })} /></label>
-          <label>Sale increment (cm)<InventoryQuantityInput min="1" max="100000" required placeholder="e.g. 25" className={input} value={value.stepCm}
+          <label>Sale increment ({lengthUnit})<FabricLengthInput unit={lengthUnit} blankValue={1}
+            placeholder="Optional" className={input} value={value.stepCm}
             onValueChange={(stepCm) => onChange({ ...value, stepCm })} /></label>
         </div>
-        <p className="text-slate-600">Set the price per metre. Record each continuous roll or remnant separately.</p>
+        <p className="text-slate-600">Leave the sale increment blank to let customers choose any whole-centimetre cut at or above the minimum. Set the price per metre and record each roll or remnant separately.</p>
         {(value.rolls ?? []).map((row, i) => <div key={row.id} role="group" aria-label={'Roll ' + (i + 1)}
           className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
           <div className="grid grid-cols-2 gap-2">
-            <label>Roll label<input required className={input} value={row.label} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, label: e.target.value } : v) })} /></label>
-            <label>Available (cm)<InventoryQuantityInput min="0" max="100000" className={input} value={row.availableCm}
-              showInitialZero={lockedRowIds?.has(row.id)} onValueChange={(availableCm) => onChange({ ...value,
+            <label>Roll label<input required maxLength={60} className={input} value={row.label} onChange={(e) => onChange({ ...value, rolls: value.rolls?.map((v, j) => j === i ? { ...v, label: e.target.value } : v) })} /></label>
+            <label>Available length ({lengthUnit})<FabricLengthInput unit={lengthUnit} required className={input} value={row.availableCm}
+              blankValue={lockedRowIds?.has(row.id) ? undefined : 0} onValueChange={(availableCm) => onChange({ ...value,
                 rolls: value.rolls?.map((roll) => roll.id === row.id ? { ...roll, availableCm } : roll),
               })} /></label>
           </div>
@@ -213,8 +234,12 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
                 ? { ...current, rolls: current.rolls?.map((roll) => roll.id === row.id ? { ...roll, color: selected?.name ?? '' } : roll) }
                 : current);
             }} />
+          {!lockedRowIds?.has(row.id) && <button type="button" className="min-h-9 text-xs font-semibold text-slate-600 hover:text-rose-700"
+            onClick={() => onChange({ ...value, rolls: value.rolls?.filter((roll) => roll.id !== row.id) })}>Remove roll</button>}
         </div>)}
-        <button type="button" className="text-sm font-bold text-brand-700" onClick={() => onChange({ ...value,
+        {fabricError && <p ref={fabricAlert} role="alert" tabIndex={-1}
+          className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700">{fabricError}</p>}
+        <button type="button" disabled={(value.rolls?.length ?? 0) >= 80} className="text-sm font-bold text-brand-700 disabled:opacity-40" onClick={() => onChange({ ...value,
           rolls: [...(value.rolls ?? []), { id: crypto.randomUUID(), label: '', color: '', availableCm: 0 }],
         })}>Add roll or remnant</button>
       </>}

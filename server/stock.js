@@ -54,14 +54,19 @@ export function editStock(input, current, product, fail) {
   const fabric = next.kind === 'fabric';
   const field = fabric ? 'rolls' : 'variants';
   const entries = next[field];
-  if (!Array.isArray(entries) || !entries.length || entries.length > 80) fail('Enter between 1 and 80 inventory rows.');
-  if (fabric && (!integer(next.minCutCm, 1, 100000) || !integer(next.stepCm, 1, 100000))) {
-    fail('Enter a minimum cut and sale increment in whole centimetres.');
+  const stepCm = next.stepCm ?? 1;
+  if (fabric) {
+    if (!Array.isArray(entries) || !entries.length) fail('Add at least one roll or remnant and enter its available length.');
+    if (entries.length > 80) fail('You can record up to 80 rolls or remnants per product.');
+    if (!integer(next.minCutCm, 1, 100000)) fail('Enter a minimum cut between 1 cm and 1,000 m.');
+    if (!integer(stepCm, 1, 100000)) fail('Enter a sale increment between 1 cm and 1,000 m, or leave it blank.');
+  } else if (!Array.isArray(entries) || !entries.length || entries.length > 80) {
+    fail('Enter between 1 and 80 inventory rows.');
   }
   const ids = new Set();
   const combinations = new Set();
   const before = new Map((prior?.[field] ?? []).map((entry) => [entry.id, entry]));
-  const normalized = entries.map((entry) => {
+  const normalized = entries.map((entry, index) => {
     if (!entry || typeof entry.id !== 'string' || !keyPattern.test(entry.id) || ids.has(entry.id) || !shortName(entry.color)) {
       fail('Each inventory row needs a unique ID and valid colour.');
     }
@@ -70,9 +75,8 @@ export function editStock(input, current, product, fail) {
     const previous = before.get(entry.id);
     if (previous && previous.color !== color) fail('Keep the colour on an existing stock row. Add a new row for a new colour.');
     if (fabric) {
-      if (!shortName(entry.label) || !entry.label.trim() || !integer(entry.availableCm, 0, 100000)) {
-        fail('Enter a roll label and a valid length in whole centimetres.');
-      }
+      if (!shortName(entry.label) || !entry.label.trim()) fail(`Enter a label for roll ${index + 1}.`);
+      if (!integer(entry.availableCm, previous ? 0 : 1, 100000)) fail(`Enter the available length for roll ${index + 1}.`);
       return { id: entry.id, color, label: entry.label.trim(), availableCm: entry.availableCm };
     }
     if (!shortName(entry.size) || !integer(entry.available, 0, 100000)) fail('Enter a size and a whole stock count.');
@@ -90,7 +94,7 @@ export function editStock(input, current, product, fail) {
     fail('Use the same set of option fields on every stock row.');
   }
   if ([...before.keys()].some((id) => !ids.has(id))) fail('Set an existing stock row to zero to retire it.');
-  const inventory = fabric ? { kind: 'fabric', minCutCm: next.minCutCm, stepCm: next.stepCm, rolls: normalized }
+  const inventory = fabric ? { kind: 'fabric', minCutCm: next.minCutCm, stepCm, rolls: normalized }
     : { kind: 'variants', variants: normalized };
   return withStockSummary({ ...product, inventory });
 }

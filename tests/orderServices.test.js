@@ -393,6 +393,30 @@ test('public catalog omits drafts and exposes the longest cut instead of interna
   assert.equal(product.stockCount, 200);
 });
 
+test('fabric without a fixed increment accepts an exact cut and requires a real roll or remnant', async () => {
+  const { add, merchantWorkspace, service } = await marketplaceFixture();
+  const inventory = { kind: 'fabric', minCutCm: 100, rolls: [] };
+  await assert.rejects(add('seller-a', { inventory }), {
+    status: 400, message: 'Add at least one roll or remnant and enter its available length.',
+  });
+  const roll = { id: 'flexible', label: 'Suit fabric', color: '', availableCm: 0 };
+  await assert.rejects(add('seller-a', { inventory: { ...inventory, rolls: [roll] } }), {
+    status: 400, message: 'Enter the available length for roll 1.',
+  });
+  const { product } = await add('seller-a', { name: 'Cut to order', inventory: { ...inventory, rolls: [{ ...roll, availableCm: 300 }] } });
+  assert.equal(product.inventory.stepCm, 1);
+  const place = (cutLengthCm) => service.placeOrder({ user, key: randomUUID(), input: checkout({
+    sellerId: 'seller-a', expectedTotalPaise: 320 * cutLengthCm,
+    items: [{ productId: product.id, quantity: 1, cutLengthCm }],
+  }) });
+  await assert.rejects(place(99), { status: 409 });
+  const { order } = await place(235);
+  assert.equal(order.items[0].cutLengthCm, 235);
+  assert.equal(order.total_amount, 752);
+  const updated = (await merchantWorkspace.readProducts('seller-a')).find((saved) => saved.id === product.id);
+  assert.equal(updated.inventory.rolls[0].availableCm, 65);
+});
+
 test('new merchant listings without an explicit draft choice publish automatically', async () => {
   const { merchantWorkspace, add } = await marketplaceFixture();
   const { product } = await add('seller-a', { name: 'New from merchant', publication: undefined });

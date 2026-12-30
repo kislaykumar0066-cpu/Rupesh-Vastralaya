@@ -16,6 +16,7 @@ import type { Product } from '../../types';
 import { ColorSwatch } from '../common/ColorSwatch';
 import { DeliveryPointPicker } from '../common/DeliveryPointPicker';
 import { DeliveryAvailability, useRadiusCheck } from './DeliveryAvailability';
+import { FabricLengthInput, FabricLengthUnitSelect, type FabricLengthUnit } from '../common/FabricLengthInput';
 
 export const ProductDetailModal: React.FC = () => {
   const { selectedProduct, selectedProductOptions } = useShop();
@@ -48,7 +49,8 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
   const [{ size: selectedSize, color: selectedColor }, setSelection] = useState(() => productSelection(selectedProduct, initialColor));
   const [pincode, setPincode] = useState(() => currentCustomer?.pincode || '');
   const [pincodeChecked, setPincodeChecked] = useState(false);
-  const [length, setLength] = useState(() => fabric ? String(fabric.minCutCm / 100) : '');
+  const [cutLengthCm, setCutLengthCm] = useState(fabric?.minCutCm ?? NaN);
+  const [lengthUnit, setLengthUnit] = useState<FabricLengthUnit>('m');
   const [shared, setShared] = useState(false);
   const [cartFeedback, setCartFeedback] = useState<ReturnType<typeof addToCart> | null>(null);
   const colorSelector = useRef<HTMLDivElement>(null);
@@ -63,7 +65,6 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
   }, [focusColors]);
 
   const isWishlisted = wishlist.includes(selectedProduct.id);
-  const cutLengthCm = Math.round(Number(length) * 100);
   const maxCut = longestFabricCut(selectedProduct, selectedColor);
   const selectedVariant = variantForSelection(selectedProduct, selectedSize, selectedColor);
   const variantAvailable = Boolean(selectedVariant && selectedVariant.available > 0);
@@ -86,7 +87,7 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
     setActiveImageIndex(0);
   };
   const canBuy = fabric
-    ? /^\d+(\.\d{1,2})?$/.test(length) && canOrderCut(selectedProduct, selectedColor, cutLengthCm)
+    ? canOrderCut(selectedProduct, selectedColor, cutLengthCm)
     : orderQuantityLimit(selectedProduct, selectedSize, selectedColor) > 0;
   const offersDelivery = mode !== 'unavailable';
   const deliversToPin = sellerDeliversToPin(selectedProduct, pincode);
@@ -289,13 +290,19 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
                 <span className="text-xs font-semibold text-slate-700">{variantLabel}</span>
               </div>}
               {fabric && <div className="mb-4 space-y-1">
-                <label htmlFor="cut-length" className="block text-xs font-bold text-slate-700">Continuous cut length in metres</label>
-                <input id="cut-length" type="text" inputMode="decimal" value={length} onChange={(event) => {
-                  setLength(event.target.value);
-                  setCartFeedback(null);
-                }}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                <p className="text-xs text-slate-600">Minimum {cutMetres(fabric.minCutCm)} · Step {cutMetres(fabric.stepCm)} · Longest cut {cutMetres(maxCut)}</p>
+                <div className="grid grid-cols-1 gap-2 text-xs font-bold text-slate-700 sm:grid-cols-[1fr_auto]">
+                  <label htmlFor="cut-length">Continuous cut length in {lengthUnit === 'm' ? 'metres' : 'centimetres'}
+                    <FabricLengthInput id="cut-length" value={cutLengthCm} unit={lengthUnit} onValueChange={(cm) => {
+                      setCutLengthCm(cm);
+                      setCartFeedback(null);
+                    }} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <FabricLengthUnitSelect unit={lengthUnit} onChange={setLengthUnit}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-normal" />
+                </div>
+                <p className="text-xs text-slate-600">Minimum {cutMetres(fabric.minCutCm)} · Longest cut {cutMetres(maxCut)}.
+                  {fabric.stepCm > 1 ? ` Choose in steps of ${cutMetres(fabric.stepCm)} from the minimum.` : ' Choose any whole-centimetre length in this range.'}
+                </p>
                 {canBuy && <p className="text-sm font-bold">₹{(Math.round(Math.round(selectedProduct.price * 100) * cutLengthCm / 100) / 100).toLocaleString('en-IN')} for this cut</p>}
               </div>}
               <button type="button" className="mb-2 text-xs font-bold text-brand-700" onClick={() => {

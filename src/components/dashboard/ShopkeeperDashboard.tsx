@@ -42,7 +42,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { InventoryFields, InventoryQuantityInput, VariantStockSummary } from './InventoryFields';
+import { fabricInventoryError, InventoryFields, InventoryQuantityInput, VariantStockSummary } from './InventoryFields';
+import { CatalogueClassificationFields, CatalogueField, catalogueSuggestions } from './CatalogueField';
 import { MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
 import { actionsFor, cutMetres } from '../../lib/marketplace';
@@ -377,6 +378,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const [editVariantUploads, setEditVariantUploads] = useState<Record<string, string>>({});
   const [preparingVariantPhotos, setPreparingVariantPhotos] = useState(false);
   const [variantFormError, setVariantFormError] = useState<string | null>(null);
+  const [fabricFormError, setFabricFormError] = useState<string | null>(null);
   const [editingTyped, setEditingTyped] = useState(false);
   const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
   const savedProduct = editingProduct ? products.find((product) => product.id === editingProduct.id) : undefined;
@@ -525,6 +527,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     setNewPublication('published');
     setNewVariantUploads({});
     setVariantFormError(null);
+    setFabricFormError(null);
     setUploadedFileName('');
     setRawUploadedImage('');
     setPreviewImage('');
@@ -554,6 +557,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingProduct || preparingVariantPhotos) return;
+    const fabricProblem = fabricInventoryError(newInventory);
+    setFabricFormError(fabricProblem);
+    if (fabricProblem) return;
     const price = Number(newProductForm.price);
     const originalPrice = Number(newProductForm.originalPrice);
     if (newProductForm.price === '' || !Number.isSafeInteger(price) || price < 0) {
@@ -611,6 +617,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const handleEditProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct || isSavingProduct || preparingVariantPhotos) return;
+    const fabricProblem = fabricInventoryError(editingProduct.inventory, lockedRowIds);
+    setFabricFormError(fabricProblem);
+    if (fabricProblem) return;
     const photoUploads = variantUploads(editingProduct.inventory, editVariantUploads);
     const photoProblem = variantPhotoError(editingProduct.inventory, editingProduct.publication ?? 'draft', photoUploads,
       savedProduct?.inventory, savedProduct?.publication);
@@ -1361,7 +1370,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => { setEditVariantUploads({}); setVariantFormError(null); setEditingTyped(Boolean(p.inventory)); setEditingProduct({ ...p, expectedStockCount: p.stockCount }); }}
+                            onClick={() => { setEditVariantUploads({}); setVariantFormError(null); setFabricFormError(null); setEditingTyped(Boolean(p.inventory)); setEditingProduct({ ...p, expectedStockCount: p.stockCount }); }}
                             className="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
                             title="Edit Product"
                           >
@@ -2097,7 +2106,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleAddProductSubmit} className="space-y-4 text-xs">
-              <InventoryFields value={newInventory} onChange={setNewInventory} photoUrls={newVariantUploads}
+              <InventoryFields value={newInventory} fabricError={fabricFormError} onChange={(update) => {
+                setFabricFormError(null);
+                setNewInventory(update);
+              }} photoUrls={newVariantUploads}
                 savedColors={newProductForm.colors} onSwatchChange={(color) => setNewProductForm((current) => ({
                   ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
                 }))}
@@ -2122,30 +2134,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Category</label>
-                  <select
-                    value={newProductForm.category}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, category: e.target.value as any })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-                  >
-                    <option value="Ladies Wear">Ladies Wear</option>
-                    <option value="Gents Wear">Gents Wear</option>
-                    <option value="Kids Wear">Kids Wear</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Subcategory</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Sarees, Sherwanis, Lehengas"
-                    value={newProductForm.subcategory}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, subcategory: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                <CatalogueClassificationFields products={products} category={newProductForm.category} subcategory={newProductForm.subcategory}
+                  onCategoryChange={(category) => setNewProductForm((form) => category === form.category ? form : { ...form, category, subcategory: '' })}
+                  onSubcategoryChange={(subcategory) => setNewProductForm((form) => ({ ...form, subcategory }))} />
 
                 <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
                   <div>
@@ -2379,25 +2370,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   )}
                 </div>}
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Fabric Type</label>
-                  <input
-                    type="text"
-                    value={newProductForm.fabric}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, fabric: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Occasion</label>
-                  <input
-                    type="text"
-                    value={newProductForm.occasion}
-                    onChange={(e) => setNewProductForm({ ...newProductForm, occasion: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                <CatalogueField label="Fabric Type" value={newProductForm.fabric} options={catalogueSuggestions(products, 'fabric')}
+                  onChange={(fabric) => setNewProductForm((form) => ({ ...form, fabric }))} />
+                <CatalogueField label="Occasion" value={newProductForm.occasion} options={catalogueSuggestions(products, 'occasion')}
+                  onChange={(occasion) => setNewProductForm((form) => ({ ...form, occasion }))} />
               </div>
 
               {variantFormError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700">{variantFormError}</p>}
@@ -2448,13 +2424,16 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
             </div>
 
             <form onSubmit={handleEditProductSubmit} className="space-y-3.5 text-xs">
-              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedRowIds={lockedRowIds}
+              <InventoryFields value={editingProduct.inventory} lockType={editingTyped} lockedRowIds={lockedRowIds} fabricError={fabricFormError}
                 savedColors={editingProduct.colors} onSwatchChange={(color) => setEditingProduct((current) => current ? {
                   ...current, colors: [...current.colors.filter((saved) => saved.name !== color.name), color],
                 } : current)}
-                onChange={(update) => setEditingProduct((current) => current ? {
-                  ...current, inventory: typeof update === 'function' ? update(current.inventory) : update,
-                } : current)}
+                onChange={(update) => {
+                  setFabricFormError(null);
+                  setEditingProduct((current) => current ? {
+                    ...current, inventory: typeof update === 'function' ? update(current.inventory) : update,
+                  } : current);
+                }}
                 photoUrls={{ ...editingProduct.variantPhotoUrls, ...editVariantUploads }} onUploads={setEditVariantUploads}
                 onPreparing={setPreparingVariantPhotos} disabled={isSavingProduct} />
               {!editingProduct.inventory && <MerchantColorPicker multiple colors={editingProduct.colors}
@@ -2478,6 +2457,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
               </div>
 
               <div className="grid grid-cols-2 gap-3">
+                <CatalogueClassificationFields products={products} category={editingProduct.category} subcategory={editingProduct.subcategory}
+                  onCategoryChange={(category) => setEditingProduct(category === editingProduct.category ? editingProduct : { ...editingProduct, category, subcategory: '' })}
+                  onSubcategoryChange={(subcategory) => setEditingProduct({ ...editingProduct, subcategory })} />
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Price (₹)</label>
                   <input
@@ -2514,15 +2496,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   />
                 </div>}
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Fabric</label>
-                  <input
-                    type="text"
-                    value={editingProduct.fabric}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, fabric: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                <CatalogueField label="Fabric Type" value={editingProduct.fabric} options={catalogueSuggestions(products, 'fabric')}
+                  onChange={(fabric) => setEditingProduct({ ...editingProduct, fabric })} />
+                <CatalogueField label="Occasion" value={editingProduct.occasion} options={catalogueSuggestions(products, 'occasion')}
+                  onChange={(occasion) => setEditingProduct({ ...editingProduct, occasion })} />
               </div>
 
               <div>
