@@ -134,13 +134,13 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
         </select>
       </label>
       {value?.kind === 'variants' && <>
-        <p className="text-slate-600">Reuse photos from any variant of this product. The source colour fills an empty colour field.</p>
+        <p className="text-slate-600">Reuse photos from a variant of the same colour. If the colour is blank, reusing photos fills in the source colour.</p>
         {value.variants.map((row, index) => {
           const option = optionLabel(row, 'variant ' + (index + 1));
           const saved = lockedRowIds?.has(row.id);
-          const photoSources = value.variants.filter((other) => other.id !== row.id && other.photoIds?.length);
           const rowColour = colorKey(row.color);
-          photoSources.sort((left, right) => Number(colorKey(right.color) === rowColour) - Number(colorKey(left.color) === rowColour));
+          const photoSources = value.variants.filter((other) => other.id !== row.id && other.photoIds?.length &&
+            (!rowColour || colorKey(other.color) === rowColour));
           return (
             <div key={row.id} role="group" aria-label={'Variant ' + (index + 1)} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
               <div className="grid grid-cols-2 gap-2">
