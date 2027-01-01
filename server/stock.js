@@ -87,7 +87,15 @@ export function editStock(input, current, product, fail) {
     if (combinations.has(combination)) fail('Enter each size and colour combination once.');
     combinations.add(combination);
     const photos = own(entry, 'photoIds') ? variantPhotoIds(entry.photoIds, fail) : previous?.photoIds;
-    return { id: entry.id, size, color, available: entry.available, ...(photos ? { photoIds: photos } : {}) };
+    // Older clients omit pricing. An explicit null restores the product defaults.
+    const pricing = own(entry, 'pricing') ? entry.pricing : previous?.pricing;
+    const row = { id: entry.id, size, color, available: entry.available, ...(photos ? { photoIds: photos } : {}) };
+    if (pricing === null || pricing === undefined) return row;
+    const { originalPrice, price } = pricing;
+    if (!integer(originalPrice, 0) || !integer(price, 0) || price > originalPrice) {
+      fail(`Enter whole-rupee MRP and selling prices for variant ${index + 1}, with selling price at or below MRP.`);
+    }
+    return { ...row, pricing: { originalPrice, price } };
   });
   if (new Set(normalized.map((row) => Boolean(row.color))).size > 1 ||
     (!fabric && new Set(normalized.map((row) => Boolean(row.size))).size > 1)) {
@@ -113,7 +121,10 @@ export function publicStock(product) {
 
 export function reserveLine(product, item, fail) {
   const inventory = product.inventory;
-  const pricePaise = Math.round(product.price * 100);
+  const variant = inventory?.kind === 'variants'
+    ? inventory.variants.find((row) => row.size === item.selectedSize && row.color === item.selectedColor)
+    : undefined;
+  const pricePaise = Math.round((variant?.pricing?.price ?? product.price) * 100);
   if (!integer(pricePaise, 0, 100000000)) fail('A product price is unavailable. Review your cart.');
   if (inventory?.kind === 'fabric') {
     const len = item.cutLengthCm;
@@ -129,10 +140,9 @@ export function reserveLine(product, item, fail) {
   }
   if (item.cutLengthCm !== undefined) fail('Choose a quantity for ' + product.name + '.');
   if (inventory?.kind === 'variants') {
-    const variant = inventory.variants.find((row) => row.size === item.selectedSize && row.color === item.selectedColor);
     if (!variant || variant.available < item.quantity) fail('That option of ' + product.name + ' is unavailable.');
     variant.available -= item.quantity;
-    return { stockRowId: variant.id, lineTotalPaise: pricePaise * item.quantity };
+    return { stockRowId: variant.id, unitPricePaise: pricePaise, lineTotalPaise: pricePaise * item.quantity };
   }
   const sizes = product.sizes ?? [];
   const colors = (product.colors ?? []).map((color) => color.name);

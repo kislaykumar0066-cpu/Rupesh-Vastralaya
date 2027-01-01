@@ -20,7 +20,7 @@ import {
   Package
 } from 'lucide-react';
 import { useShop, CategoryNavFilter, MainView } from '../../context/ShopContext';
-import { productSearchScore, sellerNameOf } from '../../lib/marketplace';
+import { listingPriceLabel, productSearchScore, sellerNameOf } from '../../lib/marketplace';
 import { VisitorLocation } from './VisitorLocation';
 
 export const Header: React.FC = () => {
@@ -272,7 +272,7 @@ export const Header: React.FC = () => {
                       <span className="block truncate text-xs font-semibold">{product.name}</span>
                       <span className="block truncate text-xs text-slate-500">{product.category} · {sellerNameOf(product)}</span>
                     </span>
-                    <span className="shrink-0 text-xs font-bold text-brand-700">₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}</span>
+                    <span className="shrink-0 text-xs font-bold text-brand-700">{listingPriceLabel(product)}</span>
                   </button>
                 ))}
                 {filteredProducts.length > 0 ? (

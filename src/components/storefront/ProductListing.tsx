@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Filter, SlidersHorizontal, ArrowUpDown, X, Search, Sparkles } from 'lucide-react';
 import { useShop, CategoryNavFilter } from '../../context/ShopContext';
 import { Product, ProductCategory } from '../../types';
-import { productSearchScore, sellerNameOf } from '../../lib/marketplace';
+import { listingPriceLabel, listingPrices, productSearchScore, sellerNameOf } from '../../lib/marketplace';
 import { ProductCard } from './ProductCard';
 
 const matchesCategoryFilter = (
@@ -112,6 +112,7 @@ export const ProductListing: React.FC = () => {
 
   // Filtered & Sorted products
   const filteredProducts = useMemo(() => {
+    const prices = new Map(products.map((product) => [product.id, listingPrices(product)]));
     return products
       .filter((p) => {
         // Category & Sub-collection Filter
@@ -123,10 +124,11 @@ export const ProductListing: React.FC = () => {
         // Stock
         if (inStockOnly && !p.inStock) return false;
         // Price
-        if (priceFilter === 'under1500' && p.price >= 1500) return false;
-        if (priceFilter === '1500to3000' && (p.price < 1500 || p.price > 3000)) return false;
-        if (priceFilter === '3000to6000' && (p.price < 3000 || p.price > 6000)) return false;
-        if (priceFilter === 'above6000' && p.price <= 6000) return false;
+        const { price } = prices.get(p.id)!;
+        if (priceFilter === 'under1500' && price >= 1500) return false;
+        if (priceFilter === '1500to3000' && (price < 1500 || price > 3000)) return false;
+        if (priceFilter === '3000to6000' && (price < 3000 || price > 6000)) return false;
+        if (priceFilter === 'above6000' && price <= 6000) return false;
         // Search Query
         if (searchQuery.trim() && productSearchScore(p, searchQuery) < 0) return false;
         return true;
@@ -136,10 +138,15 @@ export const ProductListing: React.FC = () => {
           const relevance = searchQuery.trim() ? productSearchScore(b, searchQuery) - productSearchScore(a, searchQuery) : 0;
           return relevance || (b.publishedAt || '').localeCompare(a.publishedAt || '');
         }
-        if (sortBy === 'priceLow') return a.price - b.price;
-        if (sortBy === 'priceHigh') return b.price - a.price;
+        const aPrice = prices.get(a.id)!;
+        const bPrice = prices.get(b.id)!;
+        if (sortBy === 'priceLow') return aPrice.price - bPrice.price;
+        if (sortBy === 'priceHigh') return bPrice.price - aPrice.price;
         if (sortBy === 'rating') return b.rating - a.rating;
-        if (sortBy === 'discount') return b.discountPercent - a.discountPercent;
+        if (sortBy === 'discount') {
+          return (bPrice.commonComparison ? bPrice.discountPercent : 0) -
+            (aPrice.commonComparison ? aPrice.discountPercent : 0);
+        }
         return b.ratingCount - a.ratingCount; // Popularity default
       });
   }, [products, activeNavFilter, selectedCategory, selectedSubcategory, inStockOnly, priceFilter, searchQuery, sortBy]);
@@ -405,7 +412,7 @@ export const ProductListing: React.FC = () => {
                         {product.images[0] && <img alt="" loading="lazy" src={product.images[0]} className="h-14 w-12 shrink-0 rounded-md object-cover" />}
                         <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{product.name}</span><span className="text-xs text-slate-600">{sellerNameOf(product)}</span></span>
                         <span className="text-right text-sm font-semibold">
-                          ₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}
+                          {listingPriceLabel(product)}
                           {!product.inStock && <span className="block text-xs text-rose-700">Sold out</span>}
                           <span className="block text-xs text-brand-700">View details</span>
                         </span>

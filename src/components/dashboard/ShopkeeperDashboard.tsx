@@ -42,7 +42,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { fabricInventoryError, InventoryFields, InventoryQuantityInput, VariantStockSummary } from './InventoryFields';
+import { fabricInventoryError, InventoryFields, InventoryQuantityInput, variantPricingError, VariantStockSummary } from './InventoryFields';
 import { CatalogueClassificationFields, CatalogueField, catalogueSuggestions } from './CatalogueField';
 import { colorKey, MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
@@ -577,9 +577,9 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       return;
     }
     const photoUploads = variantUploads(newInventory, newVariantUploads);
-    const photoProblem = variantPhotoError(newInventory, newPublication, photoUploads);
-    setVariantFormError(photoProblem);
-    if (photoProblem) return;
+    const variantProblem = variantPricingError(newInventory) || variantPhotoError(newInventory, newPublication, photoUploads);
+    setVariantFormError(variantProblem);
+    if (variantProblem) return;
     if (newInventory?.kind !== 'variants' && newPublication === 'published' && !previewImage) {
       setImageUploadError('Please upload a garment image from your gallery or device.');
       return;
@@ -631,10 +631,11 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     setFabricFormError(fabricProblem);
     if (fabricProblem) return;
     const photoUploads = variantUploads(editingProduct.inventory, editVariantUploads);
-    const photoProblem = variantPhotoError(editingProduct.inventory, editingProduct.publication ?? 'draft', photoUploads,
+    const variantProblem = variantPricingError(editingProduct.inventory)
+      || variantPhotoError(editingProduct.inventory, editingProduct.publication ?? 'draft', photoUploads,
       savedProduct?.inventory, savedProduct?.publication);
-    setVariantFormError(photoProblem);
-    if (photoProblem) return;
+    setVariantFormError(variantProblem);
+    if (variantProblem) return;
 
     const price = Number(editingProduct.price);
     const originalPrice = Number(editingProduct.originalPrice);

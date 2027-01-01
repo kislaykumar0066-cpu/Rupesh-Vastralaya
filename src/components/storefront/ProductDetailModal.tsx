@@ -10,7 +10,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { canOrderCut, cutMetres, longestFabricCut, orderQuantityLimit, productSelection, productSizesForColor, selectionLabel, sellerDeliveryMode,
-  sellerDeliversToPin, sellerIdOf, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
+  sellerDeliversToPin, sellerIdOf, sellerNameOf, variantForSelection, variantGallery, variantPrices } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 import type { Product } from '../../types';
 import { ColorSwatch } from '../common/ColorSwatch';
@@ -67,6 +67,7 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
   const isWishlisted = wishlist.includes(selectedProduct.id);
   const maxCut = longestFabricCut(selectedProduct, selectedColor);
   const selectedVariant = variantForSelection(selectedProduct, selectedSize, selectedColor);
+  const pricing = variantPrices(selectedProduct, selectedVariant);
   const variantAvailable = Boolean(selectedVariant && selectedVariant.available > 0);
   const gallery = variantGallery(selectedProduct, selectedVariant);
   const visibleSizes = productSizesForColor(selectedProduct, selectedColor);
@@ -148,7 +149,7 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
 
               {/* Discount Pill */}
               <div className="absolute top-3 left-3 bg-emerald-600 text-white font-black text-xs px-2.5 py-1 rounded-md shadow">
-                {selectedProduct.discountPercent}% OFF
+                {pricing.discountPercent}% OFF
               </div>
             </div>
 
@@ -216,13 +217,13 @@ function ProductDetails({ product: selectedProduct, initialColor, focusColors }:
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 mb-4">
                 <div className="flex items-baseline gap-2.5">
                   <span className="text-2xl sm:text-3xl font-black text-slate-900">
-                    ₹{selectedProduct.price.toLocaleString('en-IN')}{fabric ? ' / m' : ''}
+                    ₹{pricing.price.toLocaleString('en-IN')}{fabric ? ' / m' : ''}
                   </span>
                   <span className="text-sm text-slate-400 line-through">
-                    ₹{selectedProduct.originalPrice.toLocaleString('en-IN')}
+                    ₹{pricing.originalPrice.toLocaleString('en-IN')}
                   </span>
                   <span className="text-xs font-extrabold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    {selectedProduct.discountPercent}% OFF
+                    {pricing.discountPercent}% OFF
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">

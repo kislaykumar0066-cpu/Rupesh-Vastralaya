@@ -393,6 +393,46 @@ test('public catalog omits drafts and exposes the longest cut instead of interna
   assert.equal(product.stockCount, 200);
 });
 
+test('checkout prices the exact variant and stores the amount independently of later catalogue edits', async () => {
+  const { service, firestore, edit, merchantWorkspace, shirt } = await marketplaceFixture();
+  const workspace = 'seller-b';
+  const { id } = shirt.product;
+  const findProduct = async () => (await merchantWorkspace.readProducts(workspace)).find((product) => product.id === id);
+  const saveRows = (current, variants) => edit(workspace, id, {
+    expectedRevision: current.stockRevision, inventory: { kind: 'variants', variants },
+  });
+  const [medium, large] = shirt.product.inventory.variants;
+  const pricing = { originalPrice: 600, price: 450 };
+  await assert.rejects(saveRows(shirt.product, [medium, { ...large, pricing: { originalPrice: 300, price: 450 } }]),
+    { status: 400 });
+  await assert.rejects(saveRows(shirt.product, [medium, { ...large, pricing: { originalPrice: 600, price: 450.50 } }]),
+    { status: 400 });
+  const { product } = await saveRows(shirt.product, [medium, { ...large, pricing }]);
+  const androidRows = product.inventory.variants.map(({ id, size, color, available }) => ({ id, size, color, available }));
+  await saveRows(product, androidRows);
+  const [listing] = await merchantWorkspace.publicProducts(workspace, 'Shop B');
+  assert.deepEqual(listing.inventory.variants.map((item) => item.pricing), [undefined, pricing]);
+
+  const items = [
+    { productId: id, quantity: 1, selectedSize: 'M', selectedColor: 'Blue' },
+    { productId: id, quantity: 2, selectedSize: 'L', selectedColor: 'Blue' },
+  ];
+  const place = (expectedTotalPaise) => service.placeOrder({
+    user, key: randomUUID(), input: checkout({ sellerId: workspace, items, expectedTotalPaise }),
+  });
+  await assert.rejects(place(96000), { status: 409, message: 'The order total has changed. Review your cart and try again.' });
+  assert.deepEqual((await findProduct()).inventory.variants.map(({ available }) => available), [1, 2]);
+
+  const { order } = await place(122000);
+  const sold = await findProduct();
+  assert.deepEqual(sold.inventory.variants.map(({ available }) => available), [0, 0]);
+  const reverted = await saveRows(sold, [sold.inventory.variants[0], { ...sold.inventory.variants[1], pricing: null }]);
+  assert.equal(reverted.product.inventory.variants[1].pricing, undefined);
+  const saved = (await firestore.collection('orders').doc(order.id).get()).data();
+  assert.deepEqual(Object.fromEntries(saved.items.map(({ selectedSize, price, unitPricePaise, lineTotalPaise }) =>
+    [selectedSize, [price, unitPricePaise, lineTotalPaise]])), { M: [320, 32000, 32000], L: [450, 45000, 90000] });
+});
+
 test('fabric without a fixed increment accepts an exact cut and requires a real roll or remnant', async () => {
   const { add, merchantWorkspace, service } = await marketplaceFixture();
   const inventory = { kind: 'fabric', minCutCm: 100, rolls: [] };

@@ -34,7 +34,8 @@ export function productSearchScore(product: Product, query: string): number {
 export const cutMetres = (cm: number) => (cm / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' m';
 
 export const cartLinePaise = (item: CartItem) => {
-  const price = Math.round(item.product.price * 100);
+  const variant = variantForSelection(item.product, item.selectedSize, item.selectedColor);
+  const price = Math.round(variantPrices(item.product, variant).price * 100);
   return item.cutLengthCm === undefined ? price * item.quantity : Math.round(price * item.cutLengthCm / 100);
 };
 
@@ -45,6 +46,33 @@ export function variantForSelection(product: Product, size: string, color: strin
   if (product.inventory?.kind !== 'variants') return;
   return product.inventory.variants.find((row) =>
     row.size === (product.sizes.length ? size : '') && row.color === (product.colors.length ? color : ''));
+}
+
+export function variantPrices(product: Product, variant?: VariantStock) {
+  if (!variant?.pricing) {
+    const { originalPrice, price, discountPercent } = product;
+    return { originalPrice, price, discountPercent };
+  }
+  const { originalPrice, price } = variant.pricing;
+  const discountPercent = originalPrice > 0 ? Math.round((originalPrice - price) * 100 / originalPrice) : 0;
+  return { originalPrice, price, discountPercent };
+}
+
+export function listingPrices(product: Product) {
+  const variants = product.inventory?.kind === 'variants' ? product.inventory.variants : [];
+  const available = variants.filter((variant) => variant.available > 0);
+  const options = (available.length ? available : variants).map((variant) => variantPrices(product, variant));
+  const lowest = options.reduce((cheapest, option) =>
+    option.price < cheapest.price ? option : cheapest, options[0] ?? variantPrices(product));
+  return {
+    ...lowest,
+    varies: options.some((option) => option.price !== lowest.price),
+    commonComparison: options.every((option) => option.price === lowest.price && option.originalPrice === lowest.originalPrice),
+  };
+}
+
+export function listingPriceLabel(product: Product, pricing = listingPrices(product)) {
+  return `${pricing.varies ? 'From ' : ''}₹${pricing.price.toLocaleString('en-IN')}${product.inventory?.kind === 'fabric' ? '/m' : ''}`;
 }
 
 export function orderQuantityLimit(product: Product, size: string, color: string) {

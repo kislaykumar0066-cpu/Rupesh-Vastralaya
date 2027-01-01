@@ -1,13 +1,17 @@
 import React from 'react';
 import { Zap, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
-import { PRIMARY_SHOP, sellerIdOf } from '../../lib/marketplace';
+import { listingPrices, PRIMARY_SHOP, sellerIdOf } from '../../lib/marketplace';
 import { ProductCard } from './ProductCard';
 
 export const DealsCarousel: React.FC = () => {
   const { products, setCurrentView } = useShop();
 
-  const dealProducts = products.filter((p) => sellerIdOf(p) === PRIMARY_SHOP && p.inStock && (p.isDealOfTheDay || p.discountPercent >= 54));
+  const dealProducts = products.filter((product) => {
+    if (sellerIdOf(product) !== PRIMARY_SHOP || !product.inStock) return false;
+    const { commonComparison, discountPercent } = listingPrices(product);
+    return product.isDealOfTheDay || (commonComparison && discountPercent >= 54);
+  });
 
   return (
     <section className="py-8 bg-gradient-to-b from-brand-50/60 to-white border-b border-slate-100">

@@ -5,7 +5,14 @@ export type DeliveryMode = 'radius' | 'pincode' | 'unavailable';
 export type DeliveryStatus = 'eligible' | 'needs-location' | 'outside-radius' | 'needs-pincode' | 'outside-pincode' | 'unavailable';
 export interface DeliveryCheck { mode: DeliveryMode; status: DeliveryStatus }
 
-export interface VariantStock { id: string; size: string; color: string; available: number; photoIds?: string[] }
+export interface VariantStock {
+  id: string;
+  size: string;
+  color: string;
+  available: number;
+  photoIds?: string[];
+  pricing?: { originalPrice: number; price: number } | null;
+}
 export interface VariantPhotoUpload { id: string; dataUrl: string }
 export interface FabricRoll { id: string; label: string; color: string; availableCm: number }
 export type Inventory =

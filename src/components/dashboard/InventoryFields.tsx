@@ -57,6 +57,15 @@ export function fabricInventoryError(inventory?: Inventory, savedRows?: Readonly
   return invalidRoll === -1 ? null : `Enter the available length for roll ${invalidRoll + 1}.`;
 }
 
+export function variantPricingError(inventory?: Inventory) {
+  if (inventory?.kind !== 'variants') return null;
+  const invalidRow = inventory.variants.findIndex(({ pricing }) => pricing &&
+    (![pricing.originalPrice, pricing.price].every((value) => Number.isSafeInteger(value) && value >= 0 && value <= 1000000)
+      || pricing.price > pricing.originalPrice));
+  return invalidRow === -1 ? null
+    : `Enter whole-rupee MRP and selling prices for variant ${invalidRow + 1}, with selling price at or below MRP.`;
+}
+
 export function VariantStockSummary({ variants }: { variants: VariantStock[] }) {
   const sizes = new Map<string, string>();
   for (const { size } of variants) {
@@ -157,6 +166,28 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
                     ...v, color, ...(colorKey(color) === colorKey(v.color) ? {} : { photoIds: [] }),
                   }));
                 }} />
+              <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-semibold text-slate-600">
+                <input type="checkbox" checked={Boolean(row.pricing)} className="accent-brand-600"
+                  onChange={(event) => {
+                    const pricing = event.currentTarget.checked ? { originalPrice: NaN, price: NaN } : null;
+                    updateVariant(row.id, (variant) => ({ ...variant, pricing }));
+                  }} />
+                Set different prices
+              </label>
+              {row.pricing && <div className="grid grid-cols-2 gap-2">
+                {([
+                  ['originalPrice', 'Variant MRP (₹)'],
+                  ['price', 'Variant Selling Price (₹)'],
+                ] as const).map(([key, label]) => <label key={key}>{label}
+                  <input type="number" inputMode="numeric" required min="0" max="1000000" step="1" className={input}
+                    value={Number.isFinite(row.pricing?.[key]) ? row.pricing?.[key] : ''}
+                    onChange={(event) => {
+                      const amount = event.currentTarget.valueAsNumber;
+                      updateVariant(row.id, (variant) => variant.pricing
+                        ? { ...variant, pricing: { ...variant.pricing, [key]: amount } } : variant);
+                    }} />
+                </label>)}
+              </div>}
               {Boolean(row.photoIds?.length) && <ul aria-label={'Photos for ' + option} className="flex flex-wrap gap-2">
                 {row.photoIds!.map((id, photoIndex) => (
                   <li key={id} className="relative w-16">

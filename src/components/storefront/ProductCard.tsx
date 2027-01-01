@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Heart, Star, Eye, Sparkles } from 'lucide-react';
 import { Product } from '../../types';
-import { productColorAvailable, productSelection, productSizesForColor, sellerNameOf, variantForSelection, variantGallery } from '../../lib/marketplace';
+import { listingPriceLabel, listingPrices, productColorAvailable, productSelection, productSizesForColor, sellerNameOf,
+  variantForSelection, variantGallery } from '../../lib/marketplace';
 import { useShop } from '../../context/ShopContext';
 import { ColorSwatch } from '../common/ColorSwatch';
 
@@ -19,6 +20,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const selectedColor = product.colors.find((option) => option.name === color);
   const photo = variantGallery(product, variantForSelection(product, size, color))[0];
   const sizes = productSizesForColor(product, color, true);
+  const pricing = listingPrices(product);
   const visibleColors = product.colors.slice(0, visibleSwatchLimit);
   if (selectedColor && !visibleColors.includes(selectedColor)) {
     visibleColors[visibleColors.length - 1] = selectedColor;
@@ -48,9 +50,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         {/* Top Badges */}
         <div className="absolute top-2 left-2 sm:left-2.5 sm:top-2.5 flex flex-col gap-1 items-start">
           {/* Discount Pill */}
-          <span className="bg-emerald-600 text-white font-extrabold text-[10px] px-2 py-0.5 rounded shadow-sm tracking-wide">
-            {product.discountPercent}% OFF
-          </span>
+          {pricing.commonComparison && <span className="bg-emerald-600 text-white font-extrabold text-[10px] px-2 py-0.5 rounded shadow-sm tracking-wide">
+            {pricing.discountPercent}% OFF
+          </span>}
           {product.isTrending && (
             <span className="bg-brand-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded shadow-sm flex items-center gap-0.5">
               <Sparkles className="w-2.5 h-2.5 text-gold-300" />
@@ -122,14 +124,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           {/* Price Section */}
           <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-base sm:text-lg font-black text-slate-900">
-              ₹{product.price.toLocaleString('en-IN')}{product.inventory?.kind === 'fabric' ? '/m' : ''}
+              {listingPriceLabel(product, pricing)}
             </span>
-            <span className="text-xs text-slate-400 line-through">
-              ₹{product.originalPrice.toLocaleString('en-IN')}
+            {pricing.commonComparison && <><span className="text-xs text-slate-400 line-through">
+              ₹{pricing.originalPrice.toLocaleString('en-IN')}
             </span>
             <span className="hidden text-[11px] font-bold text-emerald-700 sm:inline">
-              Save ₹{(product.originalPrice - product.price).toLocaleString('en-IN')}
-            </span>
+              Save ₹{(pricing.originalPrice - pricing.price).toLocaleString('en-IN')}
+            </span></>}
           </div>
 
           {selectedColor && (
