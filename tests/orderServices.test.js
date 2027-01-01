@@ -402,7 +402,7 @@ test('checkout prices the exact variant and stores the amount independently of l
     expectedRevision: current.stockRevision, inventory: { kind: 'variants', variants },
   });
   const [medium, large] = shirt.product.inventory.variants;
-  const pricing = { originalPrice: 600, price: 450 };
+  const pricing = { originalPrice: 600, price: 450, discountPercent: 25 };
   await assert.rejects(saveRows(shirt.product, [medium, { ...large, pricing: { originalPrice: 300, price: 450 } }]),
     { status: 400 });
   await assert.rejects(saveRows(shirt.product, [medium, { ...large, pricing: { originalPrice: 600, price: 450.50 } }]),
@@ -426,7 +426,11 @@ test('checkout prices the exact variant and stores the amount independently of l
   const { order } = await place(122000);
   const sold = await findProduct();
   assert.deepEqual(sold.inventory.variants.map(({ available }) => available), [0, 0]);
-  const reverted = await saveRows(sold, [sold.inventory.variants[0], { ...sold.inventory.variants[1], pricing: null }]);
+  const { product: manuallyPriced } = await saveRows(sold,
+    [sold.inventory.variants[0], { ...sold.inventory.variants[1], pricing: { ...pricing, price: 470 } }]);
+  assert.deepEqual(manuallyPriced.inventory.variants[1].pricing, { originalPrice: 600, price: 470 });
+  const reverted = await saveRows(manuallyPriced,
+    [manuallyPriced.inventory.variants[0], { ...manuallyPriced.inventory.variants[1], pricing: null }]);
   assert.equal(reverted.product.inventory.variants[1].pricing, undefined);
   const saved = (await firestore.collection('orders').doc(order.id).get()).data();
   assert.deepEqual(Object.fromEntries(saved.items.map(({ selectedSize, price, unitPricePaise, lineTotalPaise }) =>

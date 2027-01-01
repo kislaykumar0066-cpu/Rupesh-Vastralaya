@@ -11,7 +11,7 @@ export interface VariantStock {
   color: string;
   available: number;
   photoIds?: string[];
-  pricing?: { originalPrice: number; price: number } | null;
+  pricing?: { originalPrice: number; price: number; discountPercent?: number } | null;
 }
 export interface VariantPhotoUpload { id: string; dataUrl: string }
 export interface FabricRoll { id: string; label: string; color: string; availableCm: number }

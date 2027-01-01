@@ -51,6 +51,7 @@ import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscriptio
 import { authApi } from '../../lib/auth';
 import { deliveryMapUrl } from '../common/DeliveryPointPicker';
 import { OrderCancellationDetails, OrderCancellationForm } from '../common/OrderCancellation';
+import { wholeRupeesAfterDiscount } from '../../../server/discountPricing.js';
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -554,10 +555,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       const form = { ...current, ...update };
       const discount = Number(form.discountPercent);
       if (form.discountPercent !== '' && discount >= 0 && discount <= 100) {
-        const originalPaise = Math.round(Number(form.originalPrice) * 100);
-        const discountBasisPoints = Math.round(discount * 100);
-        const discountedRupees = originalPaise * (10_000 - discountBasisPoints) / 1_000_000;
-        form.price = form.originalPrice === '' ? '' : String(Math.round(discountedRupees));
+        form.price = form.originalPrice === '' ? '' : String(wholeRupeesAfterDiscount(Number(form.originalPrice), discount));
       }
       return form;
     });

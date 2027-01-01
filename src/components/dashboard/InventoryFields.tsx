@@ -4,6 +4,7 @@ import type { Inventory, ProductColor, VariantPhotoUpload, VariantStock } from '
 import { colorKey, inventoryColor, MerchantColorPicker } from './MerchantColorPicker';
 import { optionLabel, PHOTOS_PER_VARIANT, prepareVariantPhoto } from '../../lib/variantPhotoEditor';
 import { FabricLengthInput, FabricLengthUnitSelect, type FabricLengthUnit } from '../common/FabricLengthInput';
+import { isValidDiscountPercent, wholeRupeesAfterDiscount } from '../../../server/discountPricing.js';
 
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm read-only:bg-slate-100';
 const newVariant = (): VariantStock => ({ id: crypto.randomUUID(), size: '', color: '', available: 0 });
@@ -85,6 +86,39 @@ export function VariantStockSummary({ variants }: { variants: VariantStock[] }) 
       </div>
     </dl>
   );
+}
+
+type VariantPricing = NonNullable<VariantStock['pricing']>;
+
+function VariantPriceFields({ pricing, onChange }: { pricing: VariantPricing; onChange: (pricing: VariantPricing) => void }) {
+  const priceInput = 'mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-normal text-slate-900';
+  const updateCalculatedPrice = (update: Partial<VariantPricing>) => {
+    const next = { ...pricing, ...update };
+    if (isValidDiscountPercent(next.discountPercent)) {
+      next.price = wholeRupeesAfterDiscount(next.originalPrice, next.discountPercent);
+    }
+    onChange(next);
+  };
+
+  return <div className="grid items-end gap-2 font-bold text-slate-700 sm:grid-cols-3">
+    <label>Original MRP (₹)
+      <input type="number" inputMode="numeric" required min="0" max="1000000" step="1" className={priceInput}
+        value={Number.isFinite(pricing.originalPrice) ? pricing.originalPrice : ''}
+        onChange={(event) => updateCalculatedPrice({ originalPrice: event.currentTarget.valueAsNumber })} />
+    </label>
+    <label>Discount (%)
+      <input type="number" inputMode="decimal" min="0" max="100" step="0.01" placeholder="e.g. 40" className={priceInput}
+        value={pricing.discountPercent ?? ''}
+        onChange={(event) => updateCalculatedPrice({
+          discountPercent: event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber,
+        })} />
+    </label>
+    <label>Selling Price (₹)
+      <input type="number" inputMode="numeric" required min="0" max="1000000" step="1" className={priceInput}
+        value={Number.isFinite(pricing.price) ? pricing.price : ''}
+        onChange={(event) => onChange({ originalPrice: pricing.originalPrice, price: event.currentTarget.valueAsNumber })} />
+    </label>
+  </div>;
 }
 
 export function InventoryFields({ value, onChange, lockType = false, lockedRowIds, savedColors = [],
@@ -174,20 +208,8 @@ export function InventoryFields({ value, onChange, lockType = false, lockedRowId
                   }} />
                 Set different prices
               </label>
-              {row.pricing && <div className="grid grid-cols-2 gap-2">
-                {([
-                  ['originalPrice', 'Variant MRP (₹)'],
-                  ['price', 'Variant Selling Price (₹)'],
-                ] as const).map(([key, label]) => <label key={key}>{label}
-                  <input type="number" inputMode="numeric" required min="0" max="1000000" step="1" className={input}
-                    value={Number.isFinite(row.pricing?.[key]) ? row.pricing?.[key] : ''}
-                    onChange={(event) => {
-                      const amount = event.currentTarget.valueAsNumber;
-                      updateVariant(row.id, (variant) => variant.pricing
-                        ? { ...variant, pricing: { ...variant.pricing, [key]: amount } } : variant);
-                    }} />
-                </label>)}
-              </div>}
+              {row.pricing && <VariantPriceFields pricing={row.pricing}
+                onChange={(pricing) => updateVariant(row.id, (variant) => ({ ...variant, pricing }))} />}
               {Boolean(row.photoIds?.length) && <ul aria-label={'Photos for ' + option} className="flex flex-wrap gap-2">
                 {row.photoIds!.map((id, photoIndex) => (
                   <li key={id} className="relative w-16">

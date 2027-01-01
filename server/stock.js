@@ -1,4 +1,5 @@
 import { variantPhotoIds } from './variantPhotos.js';
+import { isValidDiscountPercent, wholeRupeesAfterDiscount } from './discountPricing.js';
 import palette from './catalog-data/product-colors.json' with { type: 'json' };
 
 const paletteHex = new Map(palette.map(({ name, hex }) => [name.toLowerCase(), hex]));
@@ -91,11 +92,13 @@ export function editStock(input, current, product, fail) {
     const pricing = own(entry, 'pricing') ? entry.pricing : previous?.pricing;
     const row = { id: entry.id, size, color, available: entry.available, ...(photos ? { photoIds: photos } : {}) };
     if (pricing === null || pricing === undefined) return row;
-    const { originalPrice, price } = pricing;
+    const { originalPrice, price, discountPercent } = pricing;
     if (!integer(originalPrice, 0) || !integer(price, 0) || price > originalPrice) {
       fail(`Enter whole-rupee MRP and selling prices for variant ${index + 1}, with selling price at or below MRP.`);
     }
-    return { ...row, pricing: { originalPrice, price } };
+    // The selling price stays authoritative when an older editor updates it.
+    const calculated = isValidDiscountPercent(discountPercent) && wholeRupeesAfterDiscount(originalPrice, discountPercent) === price;
+    return { ...row, pricing: { originalPrice, price, ...(calculated && { discountPercent }) } };
   });
   if (new Set(normalized.map((row) => Boolean(row.color))).size > 1 ||
     (!fabric && new Set(normalized.map((row) => Boolean(row.size))).size > 1)) {
