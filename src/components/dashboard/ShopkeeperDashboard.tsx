@@ -46,12 +46,16 @@ import { fabricInventoryError, InventoryFields, InventoryQuantityInput, variantP
 import { CatalogueClassificationFields, CatalogueField, catalogueSuggestions } from './CatalogueField';
 import { colorKey, MerchantColorPicker } from './MerchantColorPicker';
 import { variantPhotoError, variantUploads } from '../../lib/variantPhotoEditor';
-import { actionsFor, cutMetres } from '../../lib/marketplace';
+import { actionsFor, cutMetres, listingPrices } from '../../lib/marketplace';
 import { Inventory, Product, ProductCategory, OrderAction, ShopkeeperSubscription } from '../../types';
 import { authApi } from '../../lib/auth';
 import { deliveryMapUrl } from '../common/DeliveryPointPicker';
 import { OrderCancellationDetails, OrderCancellationForm } from '../common/OrderCancellation';
 import { wholeRupeesAfterDiscount } from '../../../server/discountPricing.js';
+
+function needsProductPrices(inventory?: Inventory) {
+  return inventory?.kind !== 'variants' || !inventory.variants.length || inventory.variants.some(({ pricing }) => !pricing);
+}
 
 /**
  * Generates a studio-framed, lighting-enhanced catalog image client-side using Canvas.
@@ -382,6 +386,8 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
   const [fabricFormError, setFabricFormError] = useState<string | null>(null);
   const [editingTyped, setEditingTyped] = useState(false);
   const [editingProduct, setEditingProduct] = useState<(Product & { expectedStockCount: number }) | null>(null);
+  const showNewProductPrices = needsProductPrices(newInventory);
+  const showEditProductPrices = needsProductPrices(editingProduct?.inventory);
   const savedProduct = editingProduct ? products.find((product) => product.id === editingProduct.id) : undefined;
   const savedInventory = savedProduct?.inventory;
   const savedRows = savedInventory?.kind === 'variants' ? savedInventory.variants : savedInventory?.rolls ?? [];
@@ -568,9 +574,10 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
     const fabricProblem = fabricInventoryError(newInventory);
     setFabricFormError(fabricProblem);
     if (fabricProblem) return;
-    const price = Number(newProductForm.price);
-    const originalPrice = Number(newProductForm.originalPrice);
-    if (newProductForm.price === '' || !Number.isSafeInteger(price) || price < 0) {
+    const defaultPrice = Number(newProductForm.price);
+    const defaultMrp = Number(newProductForm.originalPrice);
+    const validSellingPrice = newProductForm.price !== '' && Number.isSafeInteger(defaultPrice) && defaultPrice >= 0;
+    if (showNewProductPrices && !validSellingPrice) {
       showToast('Enter a selling price in whole rupees.', 'warning');
       return;
     }
@@ -582,6 +589,13 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       setImageUploadError('Please upload a garment image from your gallery or device.');
       return;
     }
+    const defaults = { price: defaultPrice, originalPrice: defaultMrp };
+    const validDefaults = validSellingPrice && defaultPrice <= 1000000 && newProductForm.originalPrice !== '' &&
+      Number.isFinite(defaultMrp) && defaultMrp >= 0 && defaultMrp <= 1000000;
+    // The product record still needs a price pair even when all variants have overrides.
+    const { price, originalPrice } = !showNewProductPrices && !validDefaults
+      ? listingPrices({ ...defaults, discountPercent: 0, inventory: newInventory })
+      : defaults;
 
     const sizesArray = newProductForm.sizes.split(',').map((s) => s.trim()).filter(Boolean);
     const discount = originalPrice > 0 ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
@@ -644,9 +658,7 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
       name: editingProduct.name,
       category: editingProduct.category,
       subcategory: editingProduct.subcategory,
-      price,
-      originalPrice,
-      discountPercent: discount > 0 ? discount : 0,
+      ...(showEditProductPrices && { price, originalPrice, discountPercent: discount > 0 ? discount : 0 }),
       inventory: editingProduct.inventory,
       variantPhotoUploads: photoUploads,
       publication: editingProduct.publication,
@@ -2147,55 +2159,58 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                   onCategoryChange={(category) => setNewProductForm((form) => category === form.category ? form : { ...form, category, subcategory: '' })}
                   onSubcategoryChange={(subcategory) => setNewProductForm((form) => ({ ...form, subcategory }))} />
 
-                <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
-                  <div>
-                    <label htmlFor="new-garment-mrp" className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
-                    <input
-                      id="new-garment-mrp"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      required
-                      inputMode="decimal"
-                      value={newProductForm.originalPrice}
-                      onChange={(event) => updateNewProductDiscount({ originalPrice: event.target.value.replace(/^0+(?=\d)/, '') })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                    />
-                  </div>
+                {showNewProductPrices && <fieldset className="min-w-0 sm:col-span-2">
+                  {newInventory?.kind === 'variants' && <legend className="mb-2 font-bold text-slate-800">Default prices</legend>}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="new-garment-mrp" className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
+                      <input
+                        id="new-garment-mrp"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        required
+                        inputMode="decimal"
+                        value={newProductForm.originalPrice}
+                        onChange={(event) => updateNewProductDiscount({ originalPrice: event.target.value.replace(/^0+(?=\d)/, '') })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                    </div>
 
-                  <div>
-                    <label htmlFor="new-garment-discount" className="font-bold text-slate-700 block mb-1">Discount (%)</label>
-                    <input
-                      id="new-garment-discount"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      placeholder="e.g. 40"
-                      value={newProductForm.discountPercent}
-                      onChange={(event) => updateNewProductDiscount({ discountPercent: event.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                    />
-                  </div>
+                    <div>
+                      <label htmlFor="new-garment-discount" className="font-bold text-slate-700 block mb-1">Discount (%)</label>
+                      <input
+                        id="new-garment-discount"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        placeholder="e.g. 40"
+                        value={newProductForm.discountPercent}
+                        onChange={(event) => updateNewProductDiscount({ discountPercent: event.target.value })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                    </div>
 
-                  <div>
-                    <label htmlFor="new-garment-price" className="font-bold text-slate-700 block mb-1">Selling Price (₹)</label>
-                    <input
-                      id="new-garment-price"
-                      type="number"
-                      min="0"
-                      step="1"
-                      inputMode="numeric"
-                      required
-                      value={newProductForm.price}
-                      onChange={(event) => {
-                        const price = event.target.value.replace(/^0+(?=\d)/, '');
-                        setNewProductForm((current) => ({ ...current, price, discountPercent: '' }));
-                      }}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                    />
+                    <div>
+                      <label htmlFor="new-garment-price" className="font-bold text-slate-700 block mb-1">Selling Price (₹)</label>
+                      <input
+                        id="new-garment-price"
+                        type="number"
+                        min="0"
+                        step="1"
+                        inputMode="numeric"
+                        required
+                        value={newProductForm.price}
+                        onChange={(event) => {
+                          const price = event.target.value.replace(/^0+(?=\d)/, '');
+                          setNewProductForm((current) => ({ ...current, price, discountPercent: '' }));
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                    </div>
                   </div>
-                </div>
+                </fieldset>}
 
                 {newInventory?.kind === 'variants' && <VariantStockSummary variants={newInventory.variants} />}
                 {!newInventory && <>
@@ -2469,27 +2484,34 @@ export const ShopkeeperDashboard: React.FC<{ merchantOnly?: boolean }> = ({ merc
                 <CatalogueClassificationFields products={products} category={editingProduct.category} subcategory={editingProduct.subcategory}
                   onCategoryChange={(category) => setEditingProduct(category === editingProduct.category ? editingProduct : { ...editingProduct, category, subcategory: '' })}
                   onSubcategoryChange={(subcategory) => setEditingProduct({ ...editingProduct, subcategory })} />
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Price (₹)</label>
-                  <input
-                    type="number"
-                    required
-                    value={editingProduct.price}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, price: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                {showEditProductPrices && <fieldset className="col-span-2 min-w-0">
+                  {editingProduct.inventory?.kind === 'variants' && <legend className="mb-2 font-bold text-slate-800">Default prices</legend>}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="edit-garment-price" className="font-bold text-slate-700 block mb-1">Price (₹)</label>
+                      <input
+                        id="edit-garment-price"
+                        type="number"
+                        required
+                        value={editingProduct.price}
+                        onChange={(e) => setEditingProduct({ ...editingProduct, price: Number(e.target.value) })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                    </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
-                  <input
-                    type="number"
-                    required
-                    value={editingProduct.originalPrice}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, originalPrice: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+                    <div>
+                      <label htmlFor="edit-garment-mrp" className="font-bold text-slate-700 block mb-1">Original MRP (₹)</label>
+                      <input
+                        id="edit-garment-mrp"
+                        type="number"
+                        required
+                        value={editingProduct.originalPrice}
+                        onChange={(e) => setEditingProduct({ ...editingProduct, originalPrice: Number(e.target.value) })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </fieldset>}
 
                 {editingProduct.inventory?.kind === 'variants' && <VariantStockSummary variants={editingProduct.inventory.variants} />}
                 {!editingProduct.inventory && <div>

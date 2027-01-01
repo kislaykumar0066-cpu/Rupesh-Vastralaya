@@ -48,7 +48,9 @@ export function variantForSelection(product: Product, size: string, color: strin
     row.size === (product.sizes.length ? size : '') && row.color === (product.colors.length ? color : ''));
 }
 
-export function variantPrices(product: Product, variant?: VariantStock) {
+type ProductPrice = Pick<Product, 'price' | 'originalPrice' | 'discountPercent'>;
+
+export function variantPrices(product: ProductPrice, variant?: VariantStock) {
   if (!variant?.pricing) {
     const { originalPrice, price, discountPercent } = product;
     return { originalPrice, price, discountPercent };
@@ -58,7 +60,7 @@ export function variantPrices(product: Product, variant?: VariantStock) {
   return { originalPrice, price, discountPercent };
 }
 
-export function listingPrices(product: Product) {
+export function listingPrices(product: ProductPrice & Pick<Product, 'inventory'>) {
   const variants = product.inventory?.kind === 'variants' ? product.inventory.variants : [];
   const available = variants.filter((variant) => variant.available > 0);
   const options = (available.length ? available : variants).map((variant) => variantPrices(product, variant));
